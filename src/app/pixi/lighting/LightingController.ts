@@ -16,27 +16,27 @@ import { mapSenseRulesSource } from '../../services/mapSenseRules';
 import { rulesLookup } from '../../services/mapRules';
 import type { ViewAtlasState, ViewAtlasStore } from '../../storeFactory';
 import { perceptionOptions } from '../../vision/perception';
-import type { SightRules } from '../../vision/sightRules';
 import type { MapBounds } from '../../vision/visibility';
 import type { Point } from '../../types/visionTypes';
 import type { HideableLayer, LayerVisibility } from '../playerSafeFrame';
 import { requestRender } from '../RenderScheduler';
 import type { TokenRenderer } from '../TokenRenderer';
+import type { CanvasAudience } from '../audience/CanvasAudience';
 import { createSceneLighting } from './createSceneLighting';
 import { GmSightAids } from './GmSightAids';
 import { DoorIcons } from './DoorIcons';
 import { showDoorMenu, showWallMenu, wallMenuAt, type LightingMenuContext } from './lightingMenus';
-import { wireLightingPointer } from './lightingPointer';
+import { lightingPointerLayers, type LightingLayers } from './lightingPointer';
 import { listenToLightingSceneEvents } from './lightingSceneEvents';
 import { LightInteraction } from './LightInteraction';
 import { LightMarkers } from './LightMarkers';
 import { LightRangeRings } from './LightRangeRings';
 import { LightingModes } from './LightingModes';
+import type { RoomEditorDeps } from './RoomEditor';
 import { followLightingTool } from './followLightingTool';
 import { showExploredTravelNotice, showSurfacesFullNotice, showZonesFullNotice } from './lightingNotices';
-import { closeStalePopovers } from './popoverGuards';
 import { playerDoorSight, playerLightingLayers, playerTokenSight, type GmOverlays } from './playerLightingLayers';
-import { PerceptionMemo, type TokenPerception } from '../../vision/tokenPerception';
+import type { PerceptionMemo, TokenPerception } from '../../vision/tokenPerception';
 import type { SceneLightingView } from './sceneLightingView';
 import { SessionLighting } from './SessionLighting';
 import { SightRulesWatch } from './SightRulesWatch';
@@ -57,9 +57,12 @@ export interface LightingControllerDeps {
   eventBus: EventEmitter;
   obsApp: App;
   viewId: string;
+  audience: Pick<CanvasAudience, 'refresh' | 'sightChanged'>;
   bounds: () => MapBounds | null;
   /** The map image, for the colours light bounces off. */
   albedo: () => Texture | null;
+  /** The map image itself, whose art the rooms mode's bucket pours over. */
+  mapImage: RoomEditorDeps['mapImage'];
   /** The grid the composite draws unlit, while there is one (`UnlitGrid`). */
   grid?: () => UnlitGrid | null;
   /** How each token perceives; unset, by its own vision and its linked statblock (`tokenSensesResolver`). */
@@ -70,6 +73,8 @@ export interface LightingControllerDeps {
   quality?: LightingQualitySource;
   /** Where gliding tokens are drawn: sight and light read them there. */
   shown?: ShownPlaces;
+  /** What the players perceive of each token, kept between frames while sight and light stay: the view's, which also tells players what they see. */
+  perceptions?: PerceptionMemo;
   /** What the levels below the view need of it (`createBelowLevelsHost`); without it the openings show nothing below. */
   below?: BelowLevelsHost;
   /** The roof of the level shown (`ViewRoofs`): it shows the players' picture with the lighting's, and covers doors. */
@@ -92,14 +97,12 @@ export class LightingController {
   private readonly editor: WallEditor;
   private readonly modes: LightingModes;
   private readonly doors: DoorIcons;
-  private readonly lightMarkers: LightMarkers;
+  readonly lightMarkers: LightMarkers;
   private readonly rangeRings: LightRangeRings;
   private readonly lights: LightInteraction;
   private readonly session: SessionLighting;
   private readonly cleanups: Array<() => void> = [];
   private tokens: TokenRenderer | null = null;
-  /** What the players perceive of each token, kept between frames while sight and light stay. */
-  private readonly perceptions = new PerceptionMemo();
   /** The sight rules of the map's collection; sight is worked out anew when they differ. */
   private readonly rules: SightRulesWatch;
   /**
@@ -124,12 +127,12 @@ export class LightingController {
       onChange: () => this.renderer.refreshBounds(),
     });
     this.modes = new LightingModes({
-      viewport, canvas: app.canvas, store, eventBus, bounds: deps.bounds, edit: (edit) => this.renderer.editExplored(edit),
+      viewport, canvas: app.canvas, store, eventBus, bounds: deps.bounds, mapImage: deps.mapImage, edit: (edit) => this.renderer.editExplored(edit),
       onActiveChange: () => this.session.sync(), onFull: showZonesFullNotice, onSurfacesFull: showSurfacesFullNotice, announce: showExploredTravelNotice,
     });
     this.renderer = createSceneLighting({
       viewport, app, store, obsApp, measurement, bounds: deps.bounds, albedo: deps.albedo, ...(deps.grid && { grid: deps.grid }),
-      rules: () => this.sightRules(),
+      rules: () => this.rules.current(),
       onSightChange: () => this.onSightChange(),
       exploredWatcher: this.modes.memory,
       ...(deps.quality && { quality: deps.quality }),
@@ -139,7 +142,7 @@ export class LightingController {
     });
     this.sightAids = new GmSightAids({
       viewport, store: scene, measurement, bounds: deps.bounds,
-      rules: () => this.sightRules(),
+      rules: () => this.rules.current(),
       perception: () => this.playerSight(),
       frames: () => this.frames(),
     });
@@ -168,7 +171,6 @@ export class LightingController {
     // Subscribed after the overlays' own subscriptions, so the players' view is set last.
     this.cleanups.push(store.subscribe((state, previous) => {
       if (state.activeTool !== previous.activeTool || state.lighting.enabled !== previous.lighting.enabled) this.session.sync();
-      closeStalePopovers(state);
     }));
     this.listen();
     this.cleanups.push(followLightingTool(store, eventBus));
@@ -177,20 +179,26 @@ export class LightingController {
     this.onSightChange();
   }
 
-  /** Routes the pointer from the token renderer's dispatch: lights and door badges with any tool, walls with the lighting tool. */
+  /** The tokens follow the players' sight, glide along the ways it leaves clear and fall to the levels it lays out. */
   wire(tokens: TokenRenderer): void {
     this.tokens = tokens;
-    tokens.setPlayerSightProvider(() => (this.session.active ? this.playerSight() : undefined), () => this.session.active, () => this.renderer.sightIsCurrent());
+    tokens.setPlayerSightProvider(() => (this.session.active ? this.playerSight() : undefined), () => this.renderer.sightIsCurrent());
     tokens.setGlideWay((from, to) => glideWayIsClear(this.deps.store.getState(), this.deps.bounds(), from, to));
     tokens.setArtFloors(() => this.renderer.artFloors?.());
-    wireLightingPointer(tokens, {
-      lights: this.lights, editor: this.editor, modes: this.modes, doors: this.doors,
-      wallMenu: (x, y, screenX, screenY) => showWallMenu(this.menuContext(), x, y, screenX, screenY),
-      wallMenuAt: (x, y) => wallMenuAt(this.menuContext(), x, y),
-      doorMenu: (doorId, screenX, screenY) => showDoorMenu(this.deps.store, doorId, screenX, screenY),
-    });
     // The token renderer brings the outlines of sensed tokens, which the view now shows or hides.
     this.session.sync();
+  }
+
+  /** Whether the peek key holds the players' lighting on the canvas now. */
+  readonly peeking = (): boolean => this.session.peeking;
+
+  /** Lights and door badges take the map's pointer with any tool, walls with the lighting tool. */
+  pointerLayers(): LightingLayers {
+    return lightingPointerLayers({
+      lights: this.lights, editor: this.editor, modes: this.modes, doors: this.doors,
+      wallMenu: (x, y, screenX, screenY) => showWallMenu(this.menuContext(), x, y, screenX, screenY), wallMenuAt: (x, y) => wallMenuAt(this.menuContext(), x, y),
+      doorMenu: (doorId, screenX, screenY) => showDoorMenu(this.deps.store, doorId, screenX, screenY),
+    });
   }
 
   /** What a finger's tap places with the lighting tool now; null where a press is a stroke's start, or the editor does not show. */
@@ -205,6 +213,11 @@ export class LightingController {
       wallEditor: this.editor.layer, ...this.modes.views, doorBadges: this.doors.view, lightMarkers: this.lightMarkers.view,
       rangeRings: this.rangeRings.view, sightAids: this.sightAids.view,
     };
+  }
+
+  /** The store holds the scene a load brings, its map still hidden: the lighting works out ahead what it can (`SceneLightingView.prepareScene`). */
+  prepareScene(): Promise<void> {
+    return this.renderer.prepareScene?.() ?? Promise.resolve();
   }
 
   /** What only the players' view shows of the lighting: a picture of the scene, always the GM's, leaves it out. */
@@ -225,12 +238,7 @@ export class LightingController {
   /** How the players perceive each token, for their frame and for session view; sight hides nothing in an unlit scene. */
   playerSight(): TokenPerception | undefined {
     const state = this.deps.store.getState();
-    return playerTokenSight(this.renderer, mapTokens(levelObjects(state)), perceptionOptions(this.sightRules(), heldForSight(state)), this.perceptions);
-  }
-
-  /** The senses and conditions of the map's collection, and how each token perceives. */
-  private sightRules(): SightRules {
-    return this.rules.current();
+    return playerTokenSight(this.renderer, mapTokens(levelObjects(state)), perceptionOptions(this.rules.current(), heldForSight(state)), this.deps.perceptions);
   }
 
   /** The window the canvas is in: a popout has its own frames. */
@@ -293,16 +301,17 @@ export class LightingController {
     if (players) this.lights.cancel();
     this.editor.afterVisibilityChange();
     this.modes.afterVisibilityChange();
-    this.tokens?.refreshPlayerSight();
+    this.deps.audience.refresh();
     requestRender(this.deps.app);
   }
 
-  /** In the players' view, tokens show and hide as the sight they are checked against changes; in the GM's, the sight aids follow. The players' door badges follow in both. */
+  /** In the players' view, tokens show and hide as the sight they are checked against changes; in the GM's, the sight aids follow. The players' door badges follow in both, and the audience hears of every change. */
   private onSightChange(): void {
     if (!this.constructed) return;
     this.doors.refreshPlayers();
-    if (this.tokens && this.session.active) this.tokens.refreshPlayerSight();
-    else this.sightAids.schedule();
+    const shown = this.tokens !== null && this.session.active;
+    if (!shown) this.sightAids.schedule();
+    this.deps.audience.sightChanged({ kind: 'lighting', shown });
   }
 
   private listen(): void {

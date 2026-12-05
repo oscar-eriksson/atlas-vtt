@@ -21,6 +21,7 @@ import type { ViewAtlasState, ViewAtlasStore } from './storeFactory';
 import { EventEmitter } from './utils/typedEmitter';
 import { PixiAppManager } from "./pixi/PixiAppManager"; // Import the new manager
 import { TokenRenderer } from "./pixi/token-renderer"; // Import TokenRenderer
+import { TextureCache } from "./pixi/token-renderer/TextureCache";
 // Import color utils
 import { PinRenderer } from "./pixi/PinRenderer"; // Import PinRenderer
 import { HexLinkRenderer } from "./pixi/hexLinks/HexLinkRenderer";
@@ -33,7 +34,6 @@ import type { SceneLevel } from "./types/sceneLevelTypes";
 import { MAX_LEVEL_LINKS } from "./levels/levelLinks";
 import type { MapRect } from "./grid/cellNumbering";
 import type { NotePin } from "./types";
-import { captureBeforeRender, frameCamera, type LayerVisibility } from "./pixi/playerSafeFrame";
 import { PlayerFrameTexture } from "./pixi/PlayerFrameTexture";
 import type { FramePiece, PlayerFrame } from "./types/playerFrame";
 import { contextLost, maxTextureSide } from "./pixi/lighting/engine/gpu";
@@ -44,23 +44,19 @@ import { MeasureRenderer } from "./pixi/measure/MeasureRenderer";
 import { measurePlayersView } from './pixi/measurePlayersView';
 import { measureRangeSources } from './pixi/measureRangeSources';
 import { followTokenHeights, measureHeightAt } from './pixi/measureTokenHeights';
-import { NOTHING_SEEN } from './pixi/token-renderer/PlayerSightTokens';
-import type { TokenPerception } from './vision/tokenPerception';
 import { LaserPointerRenderer } from "./pixi/LaserPointerRenderer"; // Import LaserPointerRenderer
 import { AnnotationsRenderer } from "./pixi/annotations/AnnotationsRenderer";
 import type { TextSharpnessHost } from "./pixi/TextSharpening";
 import { LightingController } from './pixi/lighting/LightingController';
 import { settingsLightingQuality } from './pixi/lighting/settingsLightingQuality';
-import { createBelowLevelsHost, createRoofHost } from './pixi/lighting/belowLevelsHost';
-import { FloorGhost } from './pixi/levels/FloorGhost';
-import { MapContentsFade } from './pixi/levels/MapContentsFade';
-import { LIGHTING_Z_INDEX } from './pixi/lighting/LightingRenderer';
-import { ROOF_Z_INDEX } from './pixi/lighting/levels/RoofLayer';
-import { prefersReducedMotion } from './utils/motion';
+import { createBelowLevelsHost } from './pixi/lighting/belowLevelsHost';
+import { MapViewLayers } from './pixi/MapViewLayers';
 import { ViewRoofs } from './pixi/roofs/ViewRoofs';
 import { ShownPlaces } from './lighting/shownPlaces';
 import type { SceneFrame } from './pixi/lighting/engine/types';
-import { captureSceneFrame } from './pixi/sceneFrameCapture';
+import { PictureCapture } from './pixi/picture/PictureCapture';
+import { hiddenFromPictures } from './pixi/picture/picture';
+import { annotationsPicture, fogPicture, mapImagePicture, measuresPicture, roofsPicture } from './pixi/picture/viewPictureParts';
 import { AudioTool } from './tools/AudioTool';
 import { openAudioConfigPanel } from './pixi/audio/AudioConfigPanel';
 import { AudioRenderer } from './pixi/audio/AudioRenderer';
@@ -70,9 +66,8 @@ import { SpatialAudioEngine } from './audio/SpatialAudioEngine';
 import { mapMeasurementSettings } from './services/mapMeasurementSettings';
 import { onMapRulesChange, rulesLookup } from './services/mapRules';
 import { findAtlasLeafByViewId } from './utils/atlasLeafLookup';
-import { requestRender } from './pixi/RenderScheduler';
+import { addBeforeRender, BEFORE_RENDER_ORDER, requestRender } from './pixi/RenderScheduler';
 import { MAP_LAYER_Z } from './pixi/mapLayerOrder';
-import { shownRollTokens } from './pixi/playerRollTokens';
 import type { PlayerBadgeNumbers } from './pixi/token-renderer/PlayerBadgeNumbers';
 import type { ShownRollToken } from './services/playerRollSource';
 import { t } from './i18n';
@@ -86,24 +81,33 @@ import { imageWorldRect, NO_STRETCH, sameStretch, type MapStretch } from './grid
 import { levelImageOnItsOwn, viewedImagePlacement } from './levels/levelAlignment';
 import { viewedLevelId } from './levels/sceneLevels';
 import { levelObjects } from './levels/levelObjects';
-import { watchMapVideoPlayback } from './pixi/mosaicCanvas/video/watchMapVideoPlayback';
-import type { LiquidLayer } from './pixi/liquids/LiquidLayer';
-import type { MapVideoMode } from './pixi/mosaicCanvas/video/mapVideoPlayback';
-import { createViewLiquids, viewPlayback, type PlayersView, type ViewPlayback } from './pixi/liquids/viewLiquids';
-import { playerWindowStore } from './stores/playerWindowStore';
-import { PlayerWindowService } from './services/PlayerWindowService';
 import { fitZoomRange } from './pixi/fitMapRect';
 import { viewCentreInClient, worldToClient, type ClientPoint } from './pixi/utils/worldToClient';
-import { playerPointSight } from './pixi/lighting/playerLightingLayers';
 import type { Point } from './types/visionTypes';
 import { mapTokens } from './tokens/offMap';
+import { installFoggedPartyRings } from './pixi/token-renderer/FoggedPartyRings';
 import { TokenPlacer } from './pixi/tokenPlacement/TokenPlacer';
 import { PlacementHand } from './pixi/tokenPlacement/placementHand';
+import { MapPointer } from './pixi/pointer/MapPointer';
+import { listenToViewport } from './pixi/pointer/viewportPointer';
+import { CanvasAudience } from './pixi/audience/CanvasAudience';
+import { canvasSightSource, PlayersPerception, type SightSource } from './perception/playersPerception';
+import { PerceptionMemo } from './vision/tokenPerception';
+import { PLAYER_SIGHT_POLICY } from './vision/tokenSightPolicy';
+
+/** How long a reveal waits at most for the lighting a load traces ahead (`scene-hydrated`), in ms. */
+const SCENE_PREPARE_WAIT_MS = 1000;
 
 export class PixiRendererOrchestrator { // Renamed class
   private _isDestroyed: boolean = false;
   private pixiAppManager: PixiAppManager;
   private tokenRenderer?: TokenRenderer; // Add TokenRenderer instance
+  /** Which layer of the map takes a press, a menu, a tap and a move; every layer attaches itself where it is built. */
+  private pointer?: MapPointer;
+  private stopPointer: (() => void) | undefined;
+  /** Whom the canvas is drawn for now, and what the players see of its tokens: everything that draws for them follows it. */
+  private readonly audience: CanvasAudience;
+  private readonly tokenArt: TextureCache;
   private pinRenderer?: PinRenderer; // Add PinRenderer instance
   private hexLinkRenderer?: HexLinkRenderer;
   private tokenPlacer?: TokenPlacer;
@@ -114,30 +118,30 @@ export class PixiRendererOrchestrator { // Renamed class
   private levelLinks?: LevelLinkEditor;
   /** The GM's hover label of map features and doors, and a feature's menu; none in a player view. */
   private mapFeatures?: MapFeatureInteraction;
-  /** Water, lava and acid moving over the map image, right above it. */
-  private liquids?: LiquidLayer;
-  /** How the map's animated parts play now (`watchMapVideo`): a measure renderer made later starts with it. */
-  private mapVideoMode: MapVideoMode = 'pause';
   private selectionManager?: SelectionManager; // Add SelectionManager instance
   private selectionBar?: SelectionBarSource;
   private fogRenderer?: FogOfWarRenderer; // Add FogRenderer instance
   private measureRenderer?: MeasureRenderer; // Add MeasureRenderer instance
-  /** Ends the measurements' watch on what the players see of the tokens. */
-  private stopMeasuresFollowingPlayers: (() => void) | undefined;
   private stopMeasuresFollowingRules: (() => void) | undefined;
   private stopMeasuresFollowingHeights: (() => void) | undefined;
   private stopMeasuresFollowingLeaving: (() => void) | undefined;
   private laserPointerRenderer?: LaserPointerRenderer; // Add LaserPointerRenderer instance
   /** The drawings and texts on the map, and the Draw tool that makes them. */
   private annotations?: AnnotationsRenderer;
-  private stopAnnotationsFollowingPlayers: (() => void) | undefined;
-  private stopFogFollowingPlayers: (() => void) | undefined;
   /** The GM view's walls, lights and sight; the player view has none. */
   private lighting?: LightingController;
+  /** The lighting's work ahead for the scene being loaded (`scene-hydrated`), until its reveal waits for it. */
+  private scenePrepared: Promise<void> | null = null;
   /** The roof of the level shown, above the lighting. */
   private roofs?: ViewRoofs;
   /** Where gliding tokens are drawn: the token renderer notes them, the lighting reads its tokens there. */
   private readonly shownPlaces = new ShownPlaces();
+  /** What the tokens are perceived as by the players' sight: kept once for the lighting's own view and for what players are told. */
+  private readonly perceptions = new PerceptionMemo();
+  /** The canvas as the source of the players' picture of the floor it shows. */
+  private readonly sight: SightSource = canvasSightSource({ lighting: () => this.lighting ?? null, tokens: () => this.tokenRenderer ?? null });
+  /** What the players' frame shows of the floor: what rolls name, the pins it shows and what a table reads of this canvas. */
+  private readonly players = new PlayersPerception(PLAYER_SIGHT_POLICY, { state: () => this.store.getState(), rules: () => this.lighting?.sightAids.rules() }, this.perceptions);
   /** The players' frame, rendered at the player window's size; made when this view is first presented. */
   private playerFrames?: Pick<PlayerFrameTexture, 'canRender' | 'render' | 'copy' | 'release' | 'destroy'>;
   private audioRenderer?: AudioRenderer;
@@ -158,10 +162,6 @@ export class PixiRendererOrchestrator { // Renamed class
   private zoomFittedStretch: MapStretch = NO_STRETCH;
   /** The alignment panel fits the viewed level's image to the grid (`setLevelImageAlignment`). */
   private alignsLevelImage = false;
-  /** Another floor's map, see-through, while the GM places the floor shown (`showFloorGhost`). */
-  private floorGhost: FloorGhost | null = null;
-  /** What stands on the map, faded while a floor's map image is moved alone (`previewViewedPlacement`). */
-  private mapContentsFade: MapContentsFade | null = null;
   private obsApp: App;
   private eventBus: EventEmitter;
   private activeHoverLinkAnchorEl: HTMLElement | null = null;
@@ -175,8 +175,17 @@ export class PixiRendererOrchestrator { // Renamed class
   private unbindKeyboard: (() => void) | null = null;
   private getViewportPositionHandler: ((e: WindowEventMap['get-viewport-position']) => void) | null = null;
   private eventBusUnsubscribers: Array<() => void> = [];
-  /** Screen-space overlays that exist only for the DM, such as tool previews. */
-  private readonly dmScreenOverlays = new Set<Container>();
+  /** The view's layers apart from the scene's renderers: the liquids, a floor's ghost, the GM's screen overlays, the players' own layers. */
+  private readonly layers: MapViewLayers;
+  /** The players' frame and pictures of the scene: each part of the view attaches how it draws them where it is built. */
+  readonly pictures = new PictureCapture({
+    camera: () => this.pixiAppManager.getViewport(),
+    renderGmFrame: () => {
+      this.lighting?.renderer.prepareBelow?.();
+      const app = this.pixiAppManager.getApp();
+      app.renderer.render(app.stage);
+    },
+  });
 
   private getSourceLeaf(): WorkspaceLeaf | null {
     return findAtlasLeafByViewId(this.obsApp.workspace, this.viewId);
@@ -205,6 +214,17 @@ export class PixiRendererOrchestrator { // Renamed class
     this.eventBus = eventBus; 
     this.store = store;
     this.viewId = viewId;
+    this.tokenArt = new TextureCache(obsApp);
+    this.audience = new CanvasAudience({ store, eventBus, peeking: () => this.lighting?.peeking() ?? false });
+    this.layers = new MapViewLayers({
+      app: () => this.pixiAppManager.getApp(),
+      viewport: () => this.pixiAppManager.getViewport(),
+      canvas: () => this.pixiAppManager.getCanvasElement(),
+      store,
+      obsApp,
+      pictures: this.pictures,
+      stays: (layer) => layer === this.mapImage?.layer || layer === this.gridSystem?.getGridSprite() || layer === this.fogRenderer?.layer,
+    });
     this.setupEventBusListeners(); // Call this to set up other listeners if any
   }
 
@@ -346,11 +366,11 @@ export class PixiRendererOrchestrator { // Renamed class
           viewport: currentViewport,
           placing: () => this.tokenPlacer?.active ?? false,
           marqueePending: () => this.selectionManager?.marqueePending ?? false,
-          menuAt: (x, y) => this.tokenRenderer?.menuAt(x, y) ?? false,
-          tapActsAt: (x, y) => this.tokenRenderer?.tapActsAt(x, y) ?? false,
+          menuAt: (x, y) => this.pointer?.menuAt(x, y) ?? false,
+          tapActsAt: (x, y) => this.pointer?.tapActsAt(x, y) ?? false,
           pressActs: {
             onCanvas: (x, y) => pressActsOnCanvas(this.pixiAppManager.getApp().renderer.events, x, y),
-            onMap: (x, y) => this.tokenRenderer?.pressActsAt(x, y) ?? false,
+            onMap: (x, y) => this.pointer?.pressActsAt(x, y) ?? false,
           },
           fingers: FingerSettings.forApp(this.obsApp),
           lightingTapPlacing: () => this.lighting?.tapPlacing() ?? null,
@@ -397,22 +417,16 @@ export class PixiRendererOrchestrator { // Renamed class
     // The map sprite draws the background; the canvas around it stays black
     this.pixiAppManager.app.renderer.background.color = 0x000000;
     requestRender(this.pixiAppManager.app);
-    
+
+    // Before anything else listens to the viewport's presses: whoever leaves a claimed press alone hears it after the claim
+    const pointer = new MapPointer({ store: this.store, gmView: () => !this.audience.showsPlayers(), placing: () => this.tokenPlacer?.active ?? false });
+    this.pointer = pointer;
+    this.stopPointer = listenToViewport(pointer, viewport, this.pixiAppManager.getCanvasElement());
+
     // Initialize TokenRenderer first if GridSystem is ready
     // This also means tokenContainer will be added to viewport earlier
     if (this.gridSystem) {
-        this.tokenRenderer = new TokenRenderer(
-            this.obsApp,
-            viewport,
-            this.gridSystem,
-            () => this.selectionManager?.updateSelectionOverlay(),
-            this.store,
-            this.eventBus,
-            this.viewId,
-            this.shownPlaces,
-        );
-        // Set PIXI app reference for renderer access
-        this.tokenRenderer.setPixiApp(this.pixiAppManager.app);
+        this.tokenRenderer = this.makeTokenRenderer(viewport, this.gridSystem);
     } else {
         // GridSystem not ready yet - TokenRenderer will be initialized later in initGrid()
     }
@@ -423,6 +437,8 @@ export class PixiRendererOrchestrator { // Renamed class
     this.pinRenderer = new PinRenderer(viewport, this.eventBus, this.store, isPlayerView);
     const pinnedSceneLevels = (pin: NotePin): Promise<readonly SceneLevel[] | null> => linkedSceneLevels(this.obsApp, this.store.getState(), pin.notePath);
     this.pinRenderer.setPinnedSceneLevels(pinnedSceneLevels);
+    pointer.attach('pins', this.pinRenderer.pointerLayer((type, pin, e) => this.emitNoteHover(type, pin, e)));
+    this.layers.showPins(this.pinRenderer);
 
     this.hexLinkRenderer = new HexLinkRenderer({
       viewport,
@@ -431,6 +447,8 @@ export class PixiRendererOrchestrator { // Renamed class
       getMapRect: () => this.getMapRect(),
     });
     viewport.addChild(this.hexLinkRenderer.container);
+    const hexLinks = this.hexLinkRenderer.container;
+    this.pictures.attach('hexLinks', hiddenFromPictures(() => [hexLinks]));
     this.hexLinkInteraction = new HexLinkInteraction({
       viewport,
       store: this.store,
@@ -438,6 +456,7 @@ export class PixiRendererOrchestrator { // Renamed class
       onNoteHover: (type, pin, e) => this.emitNoteHover(type, pin, e),
       pinnedSceneLevels,
     });
+    pointer.attach('hexLinks', this.hexLinkInteraction);
 
     if (!isPlayerView) {
       this.levelLinks = new LevelLinkEditor({
@@ -447,10 +466,17 @@ export class PixiRendererOrchestrator { // Renamed class
         onFull: () => showNotice(t('levels.stairsFull', { count: MAX_LEVEL_LINKS })),
       });
       const stairs = this.levelLinks;
+      pointer.attach('stairs', stairs);
+      this.pictures.attach('levelLinks', hiddenFromPictures(() => [stairs.view]));
       this.eventBusUnsubscribers.push(onLeavingView({ eventBus: this.eventBus, obsApp: this.obsApp, viewId: this.viewId }, () => stairs.stop()));
       const features = new MapFeatureInteraction(this.store, this.pixiAppManager.getCanvasElement());
       this.mapFeatures = features;
+      pointer.attach('mapFeatures', features);
       this.eventBusUnsubscribers.push(onLeavingView({ eventBus: this.eventBus, obsApp: this.obsApp, viewId: this.viewId }, () => features.leave()));
+      // The GM's labels of map features go once the canvas shows the players' picture
+      this.eventBusUnsubscribers.push(this.audience.onChange(() => {
+        if (this.audience.showsPlayers()) features.leave();
+      }));
     }
 
     this.selectionManager = new SelectionManager(
@@ -460,9 +486,16 @@ export class PixiRendererOrchestrator { // Renamed class
         this.eventBus
     );
     this.selectionManager.barsProvider = (tokenId) => this.tokenRenderer?.bars(tokenId) ?? NO_BARS;
+    const selection = this.selectionManager;
+    pointer.attach('groupFrame', { contains: (x, y) => selection.groupFrameContains(x, y) });
+    this.pictures.attach('selection', { layersFor: () => selection.getPlayerViewLayers() });
+    this.pictures.attach('gestures', { layersFor: () => this.pixiAppManager.getGestures()?.hiddenLayers() ?? [] });
+    this.eventBusUnsubscribers.push(addBeforeRender(this.pixiAppManager.app, () => selection.drawAskedOverlay(), BEFORE_RENDER_ORDER.selection));
 
     // Initialize FogOfWarRenderer after pins so it can be on top when active
-    this.fogRenderer = new FogOfWarRenderer(viewport, this.app, this.eventBus, this.store, () => this.getSceneMapRect());
+    this.fogRenderer = new FogOfWarRenderer(viewport, this.app, this.eventBus, this.store, () => this.getSceneMapRect(), this.audience);
+    pointer.attach('fog', this.fogRenderer.menuPointer());
+    this.pictures.attach('fog', fogPicture(this.fogRenderer));
     // A polygon placed click by click holds Enter, Backspace, Escape and the undo key: only while they are this map's
     this.fogRenderer.keysBelongToMap = (event) => canRunMapHotkeys(event, this.viewId);
     this.fogRenderer.isUndoKey = (event) => matchesHotkey(event, (SettingsService.forApp(this.obsApp)?.getHotkeys() ?? DEFAULT_MAP_HOTKEYS).undo, true);
@@ -477,6 +510,8 @@ export class PixiRendererOrchestrator { // Renamed class
     
     // Set the fog container to a high z-index to ensure it's on top when visible
     fogContainer.zIndex = 1000;
+    // Where the party stands under the fog, for everyone at the table
+    this.eventBusUnsubscribers.push(installFoggedPartyRings(viewport, this.store, () => this.fogRenderer?.getCommittedCoverage() ?? null));
 
     this.roofs = new ViewRoofs({
       app: this.pixiAppManager.app,
@@ -486,8 +521,9 @@ export class PixiRendererOrchestrator { // Renamed class
       mapSize: () => this.mapImage?.imageSize ?? null,
       bounds: () => this.getSceneMapRect(),
       lighting: () => this.lighting?.renderer,
-      onChange: () => this.tokenRenderer?.refreshPlayerSight(),
+      onChange: () => this.audience.sightChanged({ kind: 'roof' }),
     });
+    this.pictures.attach('roofs', roofsPicture(this.roofs));
 
     if (!isPlayerView) {
       const quality = settingsLightingQuality(SettingsService.forApp(this.obsApp));
@@ -498,11 +534,14 @@ export class PixiRendererOrchestrator { // Renamed class
         eventBus: this.eventBus,
         obsApp: this.obsApp,
         viewId: this.viewId,
+        audience: this.audience,
         bounds: () => this.getSceneMapRect(),
         albedo: () => this.mapImage?.albedoTexture() ?? null,
+        mapImage: () => this.mapImage,
         grid: () => this.gridSystem ?? null,
         fogCoverage: () => this.fogRenderer!.getCommittedCoverage(),
         shown: this.shownPlaces,
+        perceptions: this.perceptions,
         ...(this.roofs && { roofs: this.roofs }),
         below: createBelowLevelsHost({
           obsApp: this.obsApp,
@@ -516,14 +555,21 @@ export class PixiRendererOrchestrator { // Renamed class
           },
           placeEraser: (eraser) => this.placeAboveGrid(eraser),
           previewing: () => this.isPreviewingStretch(),
+          art: this.tokenArt,
         }),
         ...(quality && { quality }),
       });
+      this.layers.showLighting(this.lighting);
+      const { lights, walls, doors } = this.lighting.pointerLayers();
+      pointer.attach('lights', lights);
+      pointer.attach('walls', walls);
+      pointer.attach('doors', doors);
     }
 
     // Initialize Audio system
     this.audioRenderer = new AudioRenderer(viewport, this.store);
     this.audioTool = new AudioTool(this.eventBus);
+    pointer.attach('sounds', { pointerDown: (x, y) => this.handleAudioPointerDown(x, y) });
 
     // Initialize SoundRegistry and SpatialAudioEngine
     const pluginDir = this.store.getState().plugin?.manifest?.dir ?? `${this.obsApp.vault.configDir}/plugins/atlas-vtt`;
@@ -533,13 +579,12 @@ export class PixiRendererOrchestrator { // Renamed class
     this.spatialAudioEngine = new SpatialAudioEngine(this.store, this.bufferCache);
 
 
-    // Wire viewport-level event dispatch providers (only if TokenRenderer is available now;
-    // otherwise initGrid() will wire them when TokenRenderer is created later)
-    this.wireViewportDispatchProviders();
+    // Connect the tokens if they are drawn already; otherwise initGrid() does when it draws them
+    this.wireTokens();
 
     // Initialize MeasureRenderer if GridSystem is ready
     if (this.gridSystem) {
-      this.measureRenderer = new MeasureRenderer(viewport, this.store, this.gridSystem, undefined, this.mapPlayback(viewport));
+      this.measureRenderer = new MeasureRenderer(viewport, this.store, this.gridSystem, undefined, this.layers.playback());
       this.wireMeasureRendererProvider();
     }
     
@@ -548,7 +593,7 @@ export class PixiRendererOrchestrator { // Renamed class
       viewport, this.app, createSceneSource(this.store, state => state.activeTool),
       this.pixiAppManager.getCanvasElement(),
       // Looked up on every draw: a plugin reload replaces the settings service.
-      () => SettingsService.forApp(this.obsApp)?.getLaserPointerSettings() ?? DEFAULT_LASER_POINTER_SETTINGS,
+      () => SettingsService.forApp(this.obsApp)?.get('laserPointer') ?? DEFAULT_LASER_POINTER_SETTINGS,
     );
     const laserPointerContainer = this.laserPointerRenderer.getContainer();
     viewport.addChild(laserPointerContainer);
@@ -562,16 +607,29 @@ export class PixiRendererOrchestrator { // Renamed class
       mapRect: () => this.getMapRect(),
       sharpness: this.textSharpnessHost(),
       keysBelongToMap: (event) => canRunMapHotkeys(event, this.viewId),
-      // Before the tokens are drawn nobody knows of a peek: the store's own view switches say it then
-      showsPlayers: () => (this.tokenRenderer ? this.tokenRenderer.playersSeeOnCanvas() !== null : null),
+      audience: this.audience,
       requestRender: () => requestRender(this.pixiAppManager.app),
-      dragTokens: (event) => this.tokenRenderer?.dragSelectedTokens(event),
+      dragTokens: (event) => this.tokenRenderer?.pointer.dragSelected(event),
       // A linked hex opens its note from under the drawings on the map, as a token takes the press from them
       overMap: (point) => (this.hexLinkInteraction?.hitTest(point.x, point.y) ?? null) !== null,
     });
     this.annotations = annotations;
+    this.pictures.attach('annotations', annotationsPicture(annotations));
+    pointer.attach('annotations', {
+      gripDown: (x, y, e) => annotations.selecting.pointer.gripDown(x, y, e),
+      pointerDown: (x, y, e) => annotations.selecting.pointer.pointerDown(x, y, e),
+      menuAt: (x, y) => annotations.selecting.pointer.menuAt(x, y),
+      openMenu: (x, y, e) => annotations.selecting.pointer.openMenu(x, y, e),
+      dragAlong: (e) => annotations.selecting.pointer.dragAlong(e),
+      cursorAt: (x, y, covered, free) => annotations.pointer.cursorAt(x, y, covered, free),
+      leave: () => annotations.pointer.leave(),
+    });
     this.eventBusUnsubscribers.push(onLeavingView({ eventBus: this.eventBus, obsApp: this.obsApp, viewId: this.viewId }, () => annotations.leave()));
-    this.wireAnnotations();
+    // The selection marks what the annotations' own handles do not frame, and turns them with a group of tokens
+    selection.setAnnotationHost({
+      framedIds: () => annotations.selecting.framedIds,
+      turnAlong: (ids) => annotations.selecting.turnAlong(ids),
+    });
   }
 
   /** Builds the grid over `mapImage`, or brings the existing grid `options` and the image. */
@@ -615,26 +673,8 @@ export class PixiRendererOrchestrator { // Renamed class
     
     // Ensure TokenRenderer is initialized or updated if gridSystem was just created/updated
     if (!this.tokenRenderer && this.gridSystem && currentViewport) {
-        this.tokenRenderer = new TokenRenderer(
-            this.obsApp,
-            currentViewport,
-            this.gridSystem,
-            () => this.selectionManager?.updateSelectionOverlay(), // Pass callback to SelectionManager
-            this.store,
-            this.eventBus,
-            this.viewId,
-            this.shownPlaces,
-        );
-        // Set PIXI app reference for renderer access
-        this.tokenRenderer.setPixiApp(this.pixiAppManager.app);
-        // Wire viewport-level dispatch providers (pins, selection hit-testing)
-        this.wireViewportDispatchProviders();
-        // Re-order SelectionManager listeners so they fire after TokenRenderer's viewport handlers
-        this.selectionManager?.reorderViewportListeners();
-        // So do the tools that leave a press the dispatch claimed alone: they were built before it
-        this.pinRenderer?.reorderViewportListeners();
-        this.annotations?.hearPressesLast();
-        this.fogRenderer?.reorderViewportListeners();
+        this.tokenRenderer = this.makeTokenRenderer(currentViewport, this.gridSystem);
+        this.wireTokens();
         // If tokens were just initialized, re-ensure pins are on top
         if (this.pinRenderer && this.pinRenderer.getPinContainer().parent) {
             currentViewport.removeChild(this.pinRenderer.getPinContainer());
@@ -642,16 +682,11 @@ export class PixiRendererOrchestrator { // Renamed class
         if (this.pinRenderer) {
             currentViewport.addChild(this.pinRenderer.getPinContainer());
         }
-    } else if (this.tokenRenderer && this.gridSystem) {
-        // If TokenRenderer exists, ensure it has the latest gridSystem if it was re-created (though not typical)
-        // And ensure the callback is correctly wired if SelectionManager was created after TokenRenderer
-        // For simplicity, we assume gridSystem isn't re-created, just updated.
-        // And TokenRenderer is given the callback at its creation.
     }
     
     // Initialize or update MeasureRenderer if it doesn't exist yet
     if (!this.measureRenderer && this.gridSystem && currentViewport) {
-      this.measureRenderer = new MeasureRenderer(currentViewport, this.store, this.gridSystem, undefined, this.mapPlayback(currentViewport));
+      this.measureRenderer = new MeasureRenderer(currentViewport, this.store, this.gridSystem, undefined, this.layers.playback());
       this.wireMeasureRendererProvider();
     }
     
@@ -667,14 +702,15 @@ export class PixiRendererOrchestrator { // Renamed class
     if (!viewport) return;
     this.releaseMapImage();
     this.mapImage = mapImage;
+    this.pictures.attach('mapImage', mapImagePicture(mapImage));
     viewport.addChildAt(mapImage.layer, 0);
     mapImage.layer.zIndex = MAP_LAYER_Z.mapImage;
-    this.placeLiquids(viewport, mapImage);
+    this.layers.placeOnMap(mapImage);
     this.gridSystem?.setMapImage(mapImage);
     const stopChanges = mapImage.onChange((change) => this.mapImageChanged(change));
     const stopBackground = MapController.followBackground(this.obsApp, this.store, mapImage);
     const stopStretch = MapController.followStretch(this.store, mapImage, () => this.mapSizeSettled());
-    const stopPlayback = this.watchMapVideo(mapImage);
+    const stopPlayback = this.layers.watchPlayback(mapImage);
     this.stopFollowingMapImage = (): void => {
       stopChanges();
       stopBackground();
@@ -682,33 +718,6 @@ export class PixiRendererOrchestrator { // Renamed class
       stopPlayback();
     };
     this.mapImageChanged('image');
-  }
-
-  /**
-   * Puts the liquid surfaces right above the map image, beneath the grid and everything the
-   * lighting lights after the map. By zIndex: the grid inserts itself right above the map image.
-   */
-  private placeLiquids(viewport: Viewport, mapImage: MosaicCanvas): void {
-    const app = this.pixiAppManager.getApp();
-    if (!app?.renderer || !app.ticker) return;
-    this.liquids ??= createViewLiquids(app, viewport, this.store, settingsLightingQuality(SettingsService.forApp(this.obsApp)), () => this.playersView());
-    this.liquids.container.zIndex = MAP_LAYER_Z.liquids;
-    viewport.addChildAt(this.liquids.container, viewport.getChildIndex(mapImage.layer) + 1);
-  }
-
-  /** How what moves on this view's map by the liquids' rules is played (the effects of measured areas); null before the stage is up. */
-  private mapPlayback(viewport: Viewport): ViewPlayback | null {
-    const app = this.pixiAppManager.getApp();
-    if (!app?.renderer || !app.ticker) return null;
-    return viewPlayback(app, viewport, this.store, settingsLightingQuality(SettingsService.forApp(this.obsApp)), () => this.playersView());
-  }
-
-  /** What the player window shows of this view while it shows it live: what moves only while seen moves for it too. */
-  private playersView(): PlayersView | null {
-    const frame = PlayerWindowService.getInstance()?.liveFrameOf(this.store);
-    if (!frame) return null;
-    const { rect } = frameView(frame);
-    return { view: { left: rect.x, top: rect.y, right: rect.x + rect.width, bottom: rect.y + rect.height }, scale: frame.scale };
   }
 
   /**
@@ -720,43 +729,14 @@ export class PixiRendererOrchestrator { // Renamed class
     if (!settings) return;
     let edge = HARD_FOG_EDGE;
     const follow = (): void => {
-      this.fogRenderer?.setGmOpacity(settings.getGmFogOpacity());
-      const next = settings.getFogEdge();
+      this.fogRenderer?.setGmOpacity(settings.get('gmFogOpacity'));
+      const next = settings.get('fogEdge');
       if (sameFogEdge(next, edge)) return;
       edge = next;
       this.fogRenderer?.setEdge(next);
     };
     follow();
     this.eventBusUnsubscribers.push(settings.onChange(follow));
-  }
-
-  /** Plays the map image's animated map and the liquids on it while someone sees them; returns the function that stops. */
-  private watchMapVideo(mapImage: MosaicCanvas): () => void {
-    const app = this.pixiAppManager.getApp();
-    if (!app?.renderer) return () => undefined;
-    const settings = SettingsService.forApp(this.obsApp);
-    return watchMapVideoPlayback({
-      map: {
-        setVideoMode: (mode): void => {
-          mapImage.setVideoMode(mode);
-          this.liquids?.setMode(mode);
-          // The effects of measured areas move and stand still with the map: one rule for all that moves on it.
-          this.mapVideoMode = mode;
-          this.measureRenderer?.effects.setMode(mode);
-        },
-      },
-      canvas: app.canvas,
-      renderer: app.renderer,
-      scene: {
-        getState: () => this.store.getState(),
-        subscribe: (listener) => this.store.subscribe((state) => state.isMapLoading || !state.mapLoaded, listener),
-      },
-      players: {
-        shown: () => PlayerWindowService.getInstance()?.mirrors(this.store) ?? false,
-        subscribe: (listener) => playerWindowStore.subscribe(listener),
-      },
-      animate: settings ? { get: () => settings.getAnimateMaps(), onChange: (listener) => settings.onChange(listener) } : null,
-    });
   }
 
   /** The drawings and texts of the view: what the bar under a selection asks where to stand. Null before the map's layers are built. */
@@ -799,6 +779,7 @@ export class PixiRendererOrchestrator { // Renamed class
     // alignment is applied.
     if (this.isPreviewingStretch()) this.fitZoomRangeToStretch();
     else this.mapSizeSettled();
+    this.audience.sightChanged({ kind: 'map-image' });
   }
 
   private isPreviewingStretch(): boolean {
@@ -830,6 +811,7 @@ export class PixiRendererOrchestrator { // Renamed class
     this.stopFollowingMapImage = null;
     this.mapImage?.destroy();
     this.mapImage = null;
+    this.pictures.detach('mapImage');
   }
 
   public toggleGrid(visible?: boolean): boolean {
@@ -866,27 +848,7 @@ export class PixiRendererOrchestrator { // Renamed class
    */
   public previewViewedPlacement(placement: MapStretch | null): void {
     this.mapImage?.setStretch(placement ?? viewedImagePlacement(this.store.getState()));
-    if (placement) this.fadeMapContents()?.out();
-    else this.mapContentsFade?.in();
-  }
-
-  private fadeMapContents(): MapContentsFade | null {
-    const viewport = this.viewport;
-    if (!viewport) return null;
-    this.mapContentsFade ??= new MapContentsFade({
-      viewport,
-      // The lighting, the roof and the fog stay: players see through the same stage, and must never see what they hide.
-      keeps: (layer) =>
-        layer === this.mapImage?.layer ||
-        layer === this.floorGhost?.layer ||
-        layer === this.gridSystem?.getGridSprite() ||
-        layer === this.fogRenderer?.layer ||
-        layer.zIndex === LIGHTING_Z_INDEX ||
-        layer.zIndex === ROOF_Z_INDEX,
-      requestRender: () => requestRender(this.app),
-      reducedMotion: () => prefersReducedMotion(this.pixiAppManager.getCanvasElement()),
-    });
-    return this.mapContentsFade;
+    this.layers.fadeContents(placement !== null);
   }
 
   /**
@@ -894,21 +856,7 @@ export class PixiRendererOrchestrator { // Renamed class
    * places that floor; null takes it away.
    */
   public showFloorGhost(levelId: string | null, alpha?: number): void {
-    const viewport = this.viewport;
-    const app = this.pixiAppManager.getApp();
-    if (levelId === null) {
-      this.floorGhost?.show(null);
-      return;
-    }
-    if (!viewport || !app) return;
-    this.floorGhost ??= new FloorGhost({
-      createMapImage: () => createRoofHost(this.obsApp, app, viewport).createMapImage(),
-      viewport,
-      store: this.store,
-      requestRender: () => requestRender(app),
-    });
-    this.floorGhost.show(levelId);
-    if (alpha !== undefined) this.floorGhost.setAlpha(alpha);
+    this.layers.showFloorGhost(levelId, alpha);
   }
 
   /**
@@ -948,18 +896,17 @@ export class PixiRendererOrchestrator { // Renamed class
    */
   private followTableMode(on: boolean): void {
     if (on) this.tokenPlacer?.cancel();
-    for (const overlay of this.dmScreenOverlays) overlay.renderable = !on;
+    this.layers.showScreenOverlays(!on);
   }
 
   /** Shows `overlay` above the map in screen space and never in the player view. Returns the function that removes it again. */
   public addDmScreenOverlay(overlay: Container): () => void {
-    this.app.stage.addChild(overlay);
-    this.dmScreenOverlays.add(overlay);
-    if (this.store.getState().tableMode) overlay.renderable = false;
-    return () => {
-      this.dmScreenOverlays.delete(overlay);
-      overlay.parent?.removeChild(overlay);
-    };
+    return this.layers.addScreenOverlay(overlay);
+  }
+
+  /** Puts `layer` into the map where only the players' frame shows it (`MapViewLayers.addPlayerFrameLayer`). */
+  public addPlayerFrameLayer(layer: Container): { changed(): void; remove(): void } {
+    return this.layers.addPlayerFrameLayer(layer);
   }
 
   public getGridOptions(): GridOptions | null {
@@ -978,43 +925,14 @@ export class PixiRendererOrchestrator { // Renamed class
   public withPlayerSafeFrame(copy: (piece: FramePiece) => void, settings: AtlasSettings['localPlayerView'], frame: PlayerFrame, renderFollows = false): void {
     if (this._isDestroyed) return;
     const app = this.pixiAppManager.getApp();
-    const viewport = this.pixiAppManager.getViewport();
-    if (!app?.renderer || !viewport) return;
+    if (!app?.renderer || !this.pixiAppManager.getViewport()) return;
     const frames = this.playerFrames ??= new PlayerFrameTexture(app.renderer);
     if (!frames.canRender()) return;
-    // The map image and the roof at the players' own detail, put back before the DM's render
-    const tesserae = frameView(frame);
-    const restoreMapImage = this.mapImage?.drawFor(tesserae);
-    const restoreRoof = this.roofs?.drawFor(tesserae);
-    // The drawings the frame shows, also where neither the DM's camera nor a demand region has asked for them
-    const restoreAnnotations = this.annotations?.showFor(tesserae);
-    const render = (): void => {
-      // The levels below the openings, in the players' look: the DM's own are bound again before the DM's render.
-      this.lighting?.renderer.prepareBelow?.({ key: 'frame', width: frame.width / frame.resolution, height: frame.height / frame.resolution, mode: 'player' });
+    const picture = { kind: 'players', frame, view: frameView(frame), settings, sight: this.lighting?.playerSight(), renderFollows } as const;
+    this.pictures.capture(picture, () => {
       frames.render(app.stage, frame);
-    };
-    try {
-      captureBeforeRender(this.playerFrameLayers(settings), render, () => frames.copy(copy), frameCamera(viewport, frame));
-    } finally {
-      restoreAnnotations?.();
-      restoreMapImage?.();
-      restoreRoof?.();
-      if (!renderFollows) {
-        this.lighting?.renderer.prepareBelow?.();
-        app.renderer.render(app.stage);
-      }
-    }
-  }
-
-  /**
-   * Keeps what `view` (the player window's frame) shows ready at its detail: the map's tesserae, the
-   * view's own and its roof's (the levels below draw their snapshots' own), and the map's drawings and texts.
-   */
-  public addMapDemandRegion(view: TesseraView): () => void {
-    const releases = [this.mapImage?.addDemandRegion(view), this.roofs?.addDemandRegion(view), this.annotations?.addDemandRegion(view)];
-    return (): void => {
-      for (const release of releases) release?.();
-    };
+      frames.copy(copy);
+    });
   }
 
   /** What the map's texts must know of this view's renderer to stay sharp. */
@@ -1038,16 +956,9 @@ export class PixiRendererOrchestrator { // Renamed class
     viewport.addChildAt(layer, Math.max(map, grid) + 1);
   }
 
-  /**
-   * Which of `points` the players' picture shows the map at now, the online table's rule for pins
-   * shown to players: a lit scene's sight with its door badges' rule, else where committed fog does
-   * not cover them. Null (nothing shown) while a lit scene's sight is another scene's.
-   */
+  /** Which of `points` the players' frame shows the map at now (`PlayersPerception.places`): the pins it shows. */
   private playersSeeMapAt(points: readonly Point[]): readonly boolean[] | null {
-    const fog = this.fogRenderer?.getCommittedCoverage() ?? null;
-    const lighting = this.lighting?.renderer;
-    if (lighting?.isEnabled()) return lighting.sightIsCurrent() ? playerPointSight(lighting, points, fog) : null;
-    return points.map((point) => fog !== null && !fog.covers(point));
+    return this.players.places(this.sight, points, this.fogRenderer?.getCommittedCoverage() ?? null);
   }
 
   /** Whether a players' frame can be rendered now: not while the graphics context is lost. */
@@ -1063,32 +974,19 @@ export class PixiRendererOrchestrator { // Renamed class
     this.lighting?.renderer.releaseBelowPicture?.();
   }
 
-  /** What a players' frame changes on the stage: everything players must not see, hidden for one render. */
-  private playerFrameLayers(settings: AtlasSettings['localPlayerView']): LayerVisibility[] {
-    // The grid is left as the GM set it: players see it exactly as the GM does, hidden included.
-    const layers = this.markerLayers(true);
-    if (this.roofs) layers.push({ layer: this.roofs.modeLayer, visible: true });
-    // The lighting's part is the list session view holds on this canvas (`SessionLighting`).
-    const sight = this.lighting?.playerSight();
-    layers.push(...(this.tokenRenderer?.getPlayerViewLayers(settings, sight) ?? []));
-    if (this.measureRenderer) layers.push(...this.measureRenderer.getPlayerViewLayers(this.playersSeeInFrame(sight)));
-    layers.push(...(this.lighting?.playerLayers() ?? []));
-    layers.push(...(this.fogRenderer?.getPlayerViewLayers() ?? []));
-    // What only the GM sees of the drawings and texts, and the Draw tool's own marks
-    layers.push(...(this.annotations?.getPlayerViewLayers() ?? []));
-    for (const overlay of this.dmScreenOverlays) layers.push({ layer: overlay, visible: false });
-    return layers;
+  /** The tokens a players' frame of `mapPath` shows now, among `tokenIds` (all without): what rolls name (`PlayersPerception.shown`). */
+  public playerRollTokens(mapPath: string, tokenIds?: readonly string[]): ReadonlyMap<string, ShownRollToken> {
+    return this._isDestroyed ? new Map() : this.players.shown(this.sight, mapPath, tokenIds);
   }
 
-  /**
-   * The tokens a players' frame of `mapPath` shows now, among `tokenIds` (all without), by
-   * the perception `withPlayerSafeFrame` composes: for rolls to name. Nothing once the view
-   * holds another scene, or none loaded.
-   */
-  public playerRollTokens(mapPath: string, tokenIds?: readonly string[]): ReadonlyMap<string, ShownRollToken> {
-    const tokens = this.tokenRenderer;
-    if (!tokens || this._isDestroyed) return new Map();
-    return shownRollTokens(this.store.getState(), mapPath, tokens.getTokenSprites(), () => tokens.playerFramePerception(this.lighting?.playerSight()), tokenIds);
+  /** The canvas as the source of the players' picture of the floor it shows. */
+  public sightSource(): SightSource {
+    return this.sight;
+  }
+
+  /** What the players' frame of this canvas shows: the party's perception of the floor it shows. */
+  public playersPerception(): PlayersPerception {
+    return this.players;
   }
 
   /** Whether the canvas shows the token, so it may be selected; none is shown while there is no token renderer. */
@@ -1101,70 +999,23 @@ export class PixiRendererOrchestrator { // Renamed class
     return this.tokenRenderer?.playerBadgeNumbers() ?? null;
   }
 
-  /** Which tokens a players' frame shows, by the scene's `sight` with committed fog; none while there is no token renderer. */
-  private playersSeeInFrame(sight: TokenPerception | undefined): (tokenId: string) => boolean {
-    return this.tokenRenderer?.playersSeeInFrame(sight) ?? NOTHING_SEEN;
-  }
-
   /**
-   * The GM's markers on the map and the selection: neither the players nor a picture of the scene
-   * show them. The players' frame (`players`) shows the pins the GM shows them instead.
-   */
-  private markerLayers(players = false): LayerVisibility[] {
-    const layers: LayerVisibility[] = [];
-    if (this.pinRenderer) layers.push(...(players ? this.pinRenderer.playerLayers() : this.pinRenderer.pictureLayers()));
-    if (this.hexLinkRenderer) layers.push({ layer: this.hexLinkRenderer.container, visible: false });
-    if (this.levelLinks) layers.push({ layer: this.levelLinks.view, visible: false });
-    const ghost = this.floorGhost?.layer;
-    if (ghost) layers.push({ layer: ghost, visible: false });
-    for (const layer of this.tokenPlacer?.layers ?? []) layers.push({ layer, visible: false });
-    layers.push(...(this.selectionManager?.getPlayerViewLayers() ?? []));
-    layers.push(...(this.pixiAppManager.getGestures()?.hiddenLayers() ?? []));
-    // A picture of the scene leaves out what the GM keeps from the players, as their frame does
-    if (!players) layers.push(...(this.annotations?.getPictureLayers() ?? []));
-    return layers;
-  }
-
-  /**
-   * Runs `render`, the off-screen render of a thumbnail's `frame`: always the GM's picture
-   * (`gmViewLayers`), lit as the GM sees the scene, without the GM's overlays. `picture` is what
-   * the thumbnail shows of the world and at what detail: the map image draws its own tesserae for it.
+   * Runs `render`, the off-screen render of a thumbnail's `frame`: always the GM's picture, lit as
+   * the GM sees the scene, without the GM's overlays. `picture` is what the thumbnail shows of the
+   * world and at what detail: the map image draws its own tesserae for it.
    */
   public captureSceneFrame<T>(frame: SceneFrame, render: () => T, picture?: TesseraView | null): T {
-    const restoreMapImage = picture ? this.mapImage?.drawFor(picture) : undefined;
-    const restoreRoof = picture ? this.roofs?.drawFor(picture) : undefined;
-    // A picture of an animated map shows its poster, as its asset card does, not whatever frame plays now.
-    const restoreVideo = this.mapImage?.hideVideoFor();
-    // Liquids take the still moment too, so a picture of the scene is the same however long it played.
-    const restoreLiquids = this.liquids?.stillFor();
-    const restoreEffects = this.measureRenderer?.effects.stillFor();
-    // Every drawing the picture shows is drawn for it, also what the canvas does not show now
-    const restoreAnnotations = this.annotations?.showFor(picture ?? null);
-    try {
-      return captureSceneFrame({ gmViewLayers: this.gmViewLayers(), markerLayers: this.markerLayers(false), lighting: this.lighting, roofs: this.roofs }, frame, render);
-    } finally {
-      restoreAnnotations?.();
-      restoreEffects?.();
-      restoreLiquids?.();
-      restoreVideo?.();
-      restoreRoof?.();
-      restoreMapImage?.();
-    }
-  }
-
-  /**
-   * Tokens and fog as the GM view shows them, for a picture taken while the canvas is in session
-   * view. Session view must hide through these layers' `visible` and `alpha`; what it hides in
-   * another way is added here.
-   */
-  private gmViewLayers(): LayerVisibility[] {
-    return [...(this.tokenRenderer?.getGmViewLayers() ?? []), ...(this.fogRenderer?.getGmViewLayers() ?? []), ...(this.measureRenderer?.getGmViewLayers() ?? [])];
+    return this.pictures.capture({ kind: 'scene', frame, view: picture ?? null }, render);
   }
 
   getViewportInstance(): Viewport | null { return this.pixiAppManager.getViewport(); }
   getCanvasElement(): HTMLCanvasElement { return this.pixiAppManager.getCanvasElement(); }
   getGridSystem(): GridSystem | null { return this.gridSystem || null; }
   getTokenRenderer(): TokenRenderer | null { return this.tokenRenderer || null; }
+  getLightingController(): LightingController | null { return this.lighting ?? null; }
+  getMeasureRenderer(): MeasureRenderer | null { return this.measureRenderer ?? null; }
+  /** Whom this view's canvas is drawn for now, and what the players see of its tokens. */
+  getCanvasAudience(): CanvasAudience { return this.audience; }
 
   /** What the bar above a selection reads of this view (`SelectionBarSource`); null until the map's tokens can be drawn. */
   getSelectionBar(): SelectionBarSource | null {
@@ -1186,7 +1037,8 @@ export class PixiRendererOrchestrator { // Renamed class
     const tokens = this.tokenRenderer;
     const viewport = this.pixiAppManager.getViewport();
     if (!tokens || !viewport) return null;
-    this.tokenPlacer ??= new TokenPlacer({
+    if (this.tokenPlacer) return this.tokenPlacer;
+    const placer = this.tokenPlacer = new TokenPlacer({
       app: this.pixiAppManager.app,
       viewport,
       canvas: this.pixiAppManager.getCanvasElement(),
@@ -1197,7 +1049,8 @@ export class PixiRendererOrchestrator { // Renamed class
       previewToken: (token) => tokens.previewToken(token),
       hand: this.placementHand,
     });
-    return this.tokenPlacer;
+    this.pictures.attach('tokenPlacer', hiddenFromPictures(() => placer.layers));
+    return placer;
   }
 
   /**
@@ -1215,7 +1068,7 @@ export class PixiRendererOrchestrator { // Renamed class
   private setupKeyboardHandlers(): void {
     this.unbindKeyboard?.();
 
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const handleKeyDown = (e: KeyboardEvent): void => {
       if (!canRunMapHotkeys(e, this.viewId)) return;
       const settings = SettingsService.forApp(this.obsApp);
       // Escape key
@@ -1267,8 +1120,10 @@ export class PixiRendererOrchestrator { // Renamed class
       }
     };
     
-    document.addEventListener('keydown', handleKeyDown);
-    this.unbindKeyboard = (): void => document.removeEventListener('keydown', handleKeyDown);
+    // The map's own window, which may be a popout.
+    const doc = this.pixiAppManager.getCanvasElement().doc;
+    doc.addEventListener('keydown', handleKeyDown);
+    this.unbindKeyboard = (): void => doc.removeEventListener('keydown', handleKeyDown);
   }
   
 
@@ -1289,67 +1144,31 @@ export class PixiRendererOrchestrator { // Renamed class
     });
   }
 
-  /** Wires viewport-level event dispatch providers between TokenRenderer and other renderers.
-   *  Must be called after TokenRenderer is available (either from setupRenderersAndManagers or initGrid). */
-  private wireViewportDispatchProviders(): void {
-    if (!this.tokenRenderer) return;
+  private makeTokenRenderer(viewport: Viewport, grid: GridSystem): TokenRenderer {
+    const tokens = new TokenRenderer(this.obsApp, viewport, grid, () => { this.selectionManager?.requestSelectionOverlay(); requestRender(this.pixiAppManager.app); }, this.store, this.eventBus, this.audience, this.viewId, this.shownPlaces, this.tokenArt);
+    tokens.setPixiApp(this.pixiAppManager.app);
+    this.pointer?.attach('tokens', tokens.pointer);
+    this.layers.showTokens(tokens);
+    return tokens;
+  }
 
+  /**
+   * Connects the tokens with the renderers they follow (roofs, fog, the selection, the lighting).
+   * The tokens are drawn with the first grid, which may come before the other renderers or after
+   * them, so this runs at the end of either.
+   */
+  private wireTokens(): void {
+    const tokens = this.tokenRenderer;
+    if (!tokens) return;
     const roofs = this.roofs;
-    if (roofs) this.tokenRenderer.setRoofProvider((point) => roofs.covers(point));
-    this.tokenRenderer.setPlacementGuard(() => this.tokenPlacer?.active ?? false);
-
-    if (this.fogRenderer) {
-      this.tokenRenderer.setFogCoverageProvider(() => this.fogRenderer!.getCommittedCoverage());
-      this.wireFogMenu(this.fogRenderer, this.tokenRenderer);
-    }
-    // The drawings and texts are made after the first wiring pass, so they are resolved when asked
-    this.tokenRenderer.setAnnotationHandlers({
-      gripDown: (x, y, e) => this.annotations?.selecting.pointer.gripDown(x, y, e) ?? false,
-      pointerDown: (x, y, e) => this.annotations?.selecting.pointer.pointerDown(x, y, e) ?? false,
-      menuAt: (x, y) => this.annotations?.selecting.pointer.menuAt(x, y) ?? false,
-      openMenu: (x, y, e) => this.annotations?.selecting.pointer.openMenu(x, y, e) ?? false,
-      dragAlong: (e) => this.annotations?.selecting.pointer.dragAlong(e),
-      cursorAt: (x, y, covered, free) => this.annotations?.pointer.cursorAt(x, y, covered, free) ?? null,
-      leave: () => this.annotations?.pointer.leave(),
-    });
-    this.wireAnnotations();
-    if (this.pinRenderer) {
-      this.tokenRenderer.setPinHitTestProvider(
-        (x, y) => this.pinRenderer!.hitTestPins(x, y)
-      );
-      this.tokenRenderer.setPinClickHandler(
-        (pinId, e) => this.pinRenderer!.handleViewportPinPointerDown(pinId, e)
-      );
-      this.tokenRenderer.setPinHoverHandler((type, pinId, e) => {
-        const pin = this.store.getState().objects.pins[pinId];
-        if (pin) this.emitNoteHover(type, pin, e);
-      });
-    }
-    if (this.hexLinkInteraction) {
-      this.tokenRenderer.setHexLinkHandlers(this.hexLinkInteraction);
-    }
-    if (this.levelLinks) this.tokenRenderer.setStairsTool(this.levelLinks);
-    if (this.mapFeatures) this.tokenRenderer.setMapFeatureHandlers(this.mapFeatures);
+    if (roofs) tokens.setRoofProvider((point) => roofs.covers(point));
+    const fog = this.fogRenderer;
+    if (fog) tokens.setFogCoverageProvider(() => fog.getCommittedCoverage());
     if (this.selectionManager) {
-      this.selectionManager.setHitTestTokensProvider(
-        (x, y) => this.tokenRenderer!.hitTestTokens(x, y)
-      );
-      this.tokenRenderer.setGroupFrameHitTest((x, y) => this.selectionManager?.groupFrameContains(x, y) ?? false);
-      this.selectionManager.setGroupTurnHost(this.tokenRenderer.groupTurnHost());
+      this.selectionManager.setTokenFinder(tokens);
+      this.selectionManager.setGroupTurnHost(tokens.groupTurnHost());
     }
-
-    this.lighting?.wire(this.tokenRenderer);
-    if (this.measureRenderer) this.tokenRenderer.setMeasureHandlers(this.measureRenderer.pointer);
-
-    // Wire audio tool viewport handlers
-    if (this.audioRenderer && this.audioTool) {
-      this.tokenRenderer.setAudioPointerDownHandler((worldX, worldY, _e) => {
-        return this.handleAudioPointerDown(worldX, worldY);
-      });
-      this.tokenRenderer.setAudioPointerMoveHandler((_worldX, _worldY, _e) => {
-        // Future: hover feedback for audio sources
-      });
-    }
+    this.lighting?.wire(tokens);
   }
 
   /** The fog of the level shown as it is committed; null where there is none to ask, or it cannot be worked out. */
@@ -1357,43 +1176,19 @@ export class PixiRendererOrchestrator { // Renamed class
     return this.fogRenderer?.getCommittedCoverage() ?? null;
   }
 
-  /** The fog's menu opens on a right-click, and the fog tool's marks show, only while the canvas shows the GM's view: not in session view, a peek or the palette's player mode. */
-  private wireFogMenu(fog: FogOfWarRenderer, tokens: TokenRenderer): void {
-    tokens.setFogMenuHandlers(fog.menuPointer());
-    fog.showsPlayers = () => tokens.playersSeeOnCanvas() !== null;
-    this.stopFogFollowingPlayers?.();
-    this.stopFogFollowingPlayers = tokens.onPlayersViewChange(() => fog.refreshVisibility());
-    fog.refreshVisibility();
-  }
-
-  /** What only the GM sees of the drawings and texts follows what the canvas shows: session view, a peek, the palette's player mode. */
-  private wireAnnotations(): void {
-    const annotations = this.annotations;
-    if (!annotations) return;
-    this.stopAnnotationsFollowingPlayers?.();
-    this.stopAnnotationsFollowingPlayers = this.tokenRenderer?.onPlayersViewChange(() => annotations.refreshVisibility());
-    annotations.refreshVisibility();
-    // The selection marks what the annotations' own handles do not frame, and turns them with a group of tokens
-    this.selectionManager?.setAnnotationHost({
-      framedIds: () => annotations.selecting.framedIds,
-      turnAlong: (ids) => annotations.selecting.turnAlong(ids),
-    });
-  }
-
-  /** Lets MeasureRenderer read the current map's measurement settings and hear when they change, and follow what the players see of the tokens. */
+  /** Lets MeasureRenderer read the current map's measurement settings and hear when they change, and follow whom the canvas is drawn for. */
   private wireMeasureRendererProvider(): void {
     const measure = this.measureRenderer;
     if (!measure) return;
+    this.pictures.attach('measures', measuresPicture(measure, () => this.tokenRenderer));
     const rules = rulesLookup(this.obsApp);
     measure.measurementSettingsProvider = () => mapMeasurementSettings(rules, this.store.getState());
-    measure.effects.setMode(this.mapVideoMode);
+    this.layers.playWithMap(measure.effects, this.tokenArt);
     // Auras and grouped measurements go with their token as it glides to its place.
     measure.followShown(this.shownPlaces);
     const grid = this.gridSystem;
-    if (grid) measure.playersView = measurePlayersView({ store: this.store, grid, tokens: () => this.tokenRenderer, lighting: () => this.lighting?.playerSight() });
-    this.tokenRenderer?.setMeasureHandlers(measure.pointer);
-    this.stopMeasuresFollowingPlayers?.();
-    this.stopMeasuresFollowingPlayers = this.tokenRenderer?.onPlayersViewChange(() => measure.refreshVisibility());
+    if (grid) measure.playersView = measurePlayersView({ store: this.store, grid, tokens: () => this.tokenRenderer, lighting: () => this.lighting?.playerSight(), audience: this.audience });
+    this.pointer?.attach('measureHandles', measure.pointer);
     this.stopMeasuresFollowingRules?.();
     this.stopMeasuresFollowingRules = onMapRulesChange(this.obsApp, () => this.store.getState().mapPath, () => measure.rulesChanged(), rules);
     // A ruler that starts or ends on a token counts its height, so it is written again when that changes
@@ -1446,7 +1241,7 @@ export class PixiRendererOrchestrator { // Renamed class
     const innerPx = (10 / unitDist) * gridSize;  // Default 10 game units
     const outerPx = (30 / unitDist) * gridSize;  // Default 30 game units
 
-    const newId = this.store.getState().addAudio({
+    const newId = this.store.getState().addObject('audios', {
       x: worldX,
       y: worldY,
       innerRadius: innerPx,
@@ -1501,28 +1296,23 @@ export class PixiRendererOrchestrator { // Renamed class
     // Remove drawing tool handlers
 
     this.tokenPlacer?.destroy();
+    this.stopPointer?.();
     this.tokenRenderer?.destroy(); // Destroy TokenRenderer
     this.pinRenderer?.destroy(); // Destroy PinRenderer
     this.hexLinkInteraction?.destroy();
     this.hexLinkRenderer?.destroy();
     this.levelLinks?.destroy();
-    this.mapContentsFade?.destroy();
-    this.mapContentsFade = null;
-    this.floorGhost?.destroy();
-    this.floorGhost = null;
     this.mapFeatures?.destroy();
-    this.liquids?.destroy();
+    this.layers.destroy();
     this.fogRenderer?.destroy(); // Destroy FogRenderer
-    this.stopMeasuresFollowingPlayers?.();
     this.stopMeasuresFollowingRules?.();
     this.stopMeasuresFollowingHeights?.();
     this.stopMeasuresFollowingLeaving?.();
     this.measureRenderer?.destroy(); // Destroy MeasureRenderer
     this.laserPointerRenderer?.destroy(); // Destroy LaserPointerRenderer
-    this.stopAnnotationsFollowingPlayers?.();
-    this.stopFogFollowingPlayers?.();
     this.annotations?.destroy();
     this.lighting?.destroy();
+    this.tokenArt.destroyAll();
     this.roofs?.destroy();
     this.playerFrames?.destroy();
     delete this.playerFrames;
@@ -1531,6 +1321,7 @@ export class PixiRendererOrchestrator { // Renamed class
     this.bufferCache?.dispose();
     this.gridSystem?.destroy(); // Destroy GridSystem
     this.selectionManager?.destroy(); // Destroy SelectionManager
+    this.audience.destroy();
     
     this.releaseMapImage();
 
@@ -1550,18 +1341,26 @@ export class PixiRendererOrchestrator { // Renamed class
       this.eventBusUnsubscribers.push(() => this.eventBus.off(event, handler));
     };
 
+    on('scene-hydrated', () => {
+      const prepared = this.lighting?.prepareScene();
+      // Waited for a while at most: past that the reveal traces what is left on the main thread.
+      this.scenePrepared = prepared ? Promise.race([prepared, new Promise<void>((resolve) => window.setTimeout(resolve, SCENE_PREPARE_WAIT_MS))]) : null;
+    });
+
     on('wait-for-tokens-loaded', (callback: () => void) => {
+      // What the lighting traces ahead is waited for too: the reveal would otherwise trace it on the main thread.
+      const prepared = this.scenePrepared;
+      this.scenePrepared = null;
+      const done = (): void => {
+        if (prepared) void prepared.then(callback);
+        else callback();
+      };
       if (this.tokenRenderer) {
         // Force sync tokens before checking if they're loaded
         this.tokenRenderer.forceSyncTokens();
-
-
-        this.tokenRenderer.onWhenAllTokensLoaded(() => {
-          callback();
-        });
+        this.tokenRenderer.onWhenAllTokensLoaded(done);
       } else {
-        // No token renderer, just call the callback
-        callback();
+        done();
       }
     });
   }

@@ -27,22 +27,19 @@ import type { ForgottenFloors } from './ForgottenFloors';
 import type { LightingAttempt } from './lightingAttempts';
 import { PlayerView } from './PlayerView';
 import { SceneModelBuilder, SceneSpots, type SceneModel, type SceneState } from '../../vision/sceneModel';
+import type { PrebuildRequest } from '../../vision/prebuild/scenePrebuild';
+import type { PrebuiltScene } from '../../vision/prebuild/prebuildParts';
 import type { ExploredMemoryWatcher, SceneLightingView } from './sceneLightingView';
 import { levelExploredMask, viewedLevelId } from '../../levels/sceneLevels';
 import { MOTION_SLOW_MS, prefersReducedMotion } from '../../utils/motion';
 import { frameTime } from '../utils/animationFrames';
-import type { Box } from '../../vision/polygonBounds';
+import { cameraBox, grownBox } from '../utils/shownView';
 
 /**
- * Where flicker is looked at: the GM's view grown by half its size on every side, as for liquids
- * (`boxInView`), since the player window frames at least that.
+ * Flicker is looked at in the GM's view grown by half its size on every side, as liquids are
+ * (`seenView`), since the player window frames at least that.
  */
-function animationView(viewport: Viewport, screen: { width: number; height: number }): Box {
-  const [scaleX, scaleY] = [viewport.scale.x || 1, viewport.scale.y || 1];
-  const [left, top] = [-viewport.x / scaleX, -viewport.y / scaleY];
-  const [width, height] = [screen.width / scaleX, screen.height / scaleY];
-  return { minX: left - width / 2, minY: top - height / 2, maxX: left + width * 1.5, maxY: top + height * 1.5 };
-}
+const FLICKER_MARGIN = { share: 0.5 };
 
 /** Above tokens, below their nameplates and bars (100): the GM keeps readable labels in the dark. */
 export const LIGHTING_Z_INDEX = 90;
@@ -118,6 +115,8 @@ export interface LightingRendererDeps {
    * never lost: the stamp still due is made on the next frame.
    */
   paceStamps?: boolean;
+  /** Traces a loading scene's light reaches and sight off the main thread (`SceneModelBuilder.prepare`); without it the reveal traces them. */
+  prebuild?: (request: PrebuildRequest) => Promise<PrebuiltScene | null>;
 }
 
 type SceneWithoutLook = Omit<EngineScene, keyof SceneLook | 'albedo'>;
@@ -414,6 +413,24 @@ export class LightingRenderer implements SceneLightingView {
   }
 
   /**
+   * The store holds the scene a load brings, its map still hidden: its light reaches and sight are
+   * traced off the main thread, and the engine's shaders compiled in the graphics process, so the
+   * build that reveals it finds them. Resolves once the traces are handed over, or there is nothing to trace ahead.
+   */
+  prepareScene(): Promise<void> {
+    const state = this.deps.store.getState();
+    const map = this.deps.bounds();
+    const { prebuild } = this.deps;
+    if (this.stopped || !map || !state.lighting.enabled) return Promise.resolve();
+    this.run(() => this.engine.prepareShaders());
+    if (!prebuild) return Promise.resolve();
+    const reach = this.levelsBelow?.reach(state, map) ?? map;
+    return this.model.prepare(state, map, this.deps.measurement, this.deps.rules, reach, prebuild).catch((error: unknown) => {
+      console.warn('[LightingRenderer] The scene could not be traced ahead:', error);
+    });
+  }
+
+  /**
    * A scene without lighting still shows the levels below through its openings, drawn as they are
    * and all of them seen (`UnlitOpenings`); nothing below during a load or without a map.
    */
@@ -442,8 +459,8 @@ export class LightingRenderer implements SceneLightingView {
 
   /**
    * The GPU reset: every render texture came back blank, with lighting on or off. The saved
-   * memory is reloaded and the scene rebuilt, as a new attempt: one the reset cut short was
-   * never finished, which `LightingAttempt.begin` then reports.
+   * memory is reloaded and the scene rebuilt; an attempt the reset cut short begins again, which
+   * `LightingAttempt.begin` allows once.
    */
   private afterContextRestored(): void {
     this.attempt.restart();
@@ -489,7 +506,8 @@ export class LightingRenderer implements SceneLightingView {
     if (this.memory.stampDue(now)) requestRender(this.deps.app);
     // A scene without lighting has no layer and may still show levels below, whose roofs fade.
     if (!this.layer.visible && !this.levelsBelow?.currentStack()) return;
-    const view = animationView(this.deps.viewport, this.deps.app.renderer.screen);
+    const camera = cameraBox(this.deps.viewport);
+    const view = camera ? grownBox(camera, FLICKER_MARGIN) : undefined;
     this.levelsBelow?.animate(now, view);
     if (!this.engine.busy()) return;
     if (this.engine.animate(now, view)) requestRender(this.deps.app);

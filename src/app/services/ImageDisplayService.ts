@@ -12,10 +12,14 @@ import { imageHeader } from '../imageProcessing/imageDimensions';
 import { showNotice } from '../ui/notice';
 import { statblockImageAt } from './statblockImageTarget';
 import { playerWindowStore } from '../stores/playerWindowStore';
+import { imageDisplayChanged } from './imageDisplayChanges';
 import { isResourceUrl, resourceUrlToFilePath, resourceUrlToVaultPath } from '../utils/pathUtils';
+import { followEveryDocument } from '../platform/atlasDocuments';
 import { canCopyItems } from '../platform/clipboardWrites';
 import { desktopOnly, isDesktopApp } from '../platform/desktopOnly';
 import { vaultBasePath } from '../platform/vaultBasePath';
+import { mimeTypeIn, takesExtension } from '../utils/assetFormats';
+import { augmentImageMenus } from './imageMenuAugment';
 
 /** An action other parts of Atlas add to the right-click menu of an image. */
 export interface ImageMenuAction {
@@ -31,12 +35,13 @@ interface ImageDisplay {
   imageUrl: string;
 }
 
-import { augmentImageMenus } from './imageMenuAugment';
-import { IMAGE_EXTENSIONS } from '../mapFromImage/imageExtensions';
-
 /** Atlas' own elements; the document's root and body carry Atlas classes too (hidden chrome, a preview shown), and are none. */
 const ATLAS_UI = ':not(body):not(html)[class*="atlas-"]';
 const NOTE_CONTENT = '.markdown-rendered, .markdown-source-view, .markdown-preview-view';
+/** A note rendered outside an editor (Reading view, a hover preview, Atlas' note preview): Obsidian has no image menu there to join. */
+const RENDERED_NOTE = '.markdown-preview-view';
+/** Rendered notes with a right-click menu of their own: an embed in an editor (its editor-menu), a canvas card. */
+const OWN_MENU = '.markdown-source-view, .canvas-node';
 
 /** Whether `target` lies in Atlas' own UI, whose images stay its own; a note Atlas shows (its note preview) is the GM's content. */
 function inAtlasUi(target: Element): boolean {
@@ -61,6 +66,7 @@ export class ImageDisplayService {
   private lastContextMenuTarget: HTMLElement | null = null;
   private contextMenuEventRefs: EventRef[] = [];
   private contextMenuRegistered = false;
+  private stopFollowingDocuments: (() => void) | null = null;
   private readonly menusWithItems = new WeakSet<Menu>();
   private restoreMenus: (() => void) | null = null;
   private readonly imageActions: ImageMenuAction[] = [];
@@ -94,7 +100,7 @@ export class ImageDisplayService {
     // Register for file menu (in file explorer)
     const fileMenuRef = this.app.workspace.on('file-menu', (menu, file) => {
       if (file instanceof TFile && this.isImageFile(file)) {
-        this.addImageMenuItems(menu, file);
+        this.addImageDisplayMenuItem(menu, file);
       }
     });
     this.contextMenuEventRefs.push(fileMenuRef);
@@ -103,20 +109,17 @@ export class ImageDisplayService {
     const linkMenuRef = this.app.workspace.on('link-menu', (menu, linktext, sourcePath) => {
       const file = this.app.metadataCache.getFirstLinkpathDest(linktext, sourcePath);
       if (file instanceof TFile && this.isImageFile(file)) {
-        this.addImageMenuItems(menu, file);
+        this.addImageDisplayMenuItem(menu, file);
       }
     });
     this.contextMenuEventRefs.push(linkMenuRef);
 
     // Menus other plugins show for an image on their own get Atlas' items too
     this.restoreMenus = augmentImageMenus({
-      imageAt: (target) => (target.closest('.markdown-preview-view, .markdown-source-view') ? this.resolveImageFromTarget(target)?.file ?? null : null),
-      addItems: (menu, file) => this.addImageMenuItems(menu, file),
+      imageAt: (target) => (target.closest('.markdown-preview-view, .markdown-source-view') ? this.resolveImageFromTarget(target) : null),
+      addItems: (menu, image) => this.addImageMenuItems(menu, image.file, image.imgElement),
       hasItems: (menu) => this.menusWithItems.has(menu),
     });
-
-    // Capture-phase listener to track right-click target (runs before Obsidian's handlers)
-    document.addEventListener('contextmenu', this.boundStoreContextMenuTarget, true);
 
     // Register for editor context menu (fires on right-click in markdown views)
     // This adds our item to Obsidian's native menu for rendered image embeds (![[image.png]])
@@ -125,27 +128,24 @@ export class ImageDisplayService {
       // Holding the element would keep its whole (possibly closed) view in memory
       this.lastContextMenuTarget = null;
       if (!target) return;
-
       const result = this.resolveImageFromTarget(target);
-      if (!result) return;
-
-      this.addImageMenuItems(menu, result.file);
-      if (canCopyItems()) {
-        menu.addItem((item) => {
-          item.setTitle(t('image.copy')).setIcon('copy').onClick(() => this.copyImageToClipboard(result.imgElement));
-        });
-      }
-      if (!isDesktopApp()) return;
-      menu.addItem((item) => {
-        item.setTitle(t('image.openDefault')).setIcon('external-link').onClick(() => this.app.openWithDefaultApp(result.file.path));
-      });
+      if (result) this.addImageMenuItems(menu, result.file, result.imgElement);
     });
     this.contextMenuEventRefs.push(editorMenuRef);
 
-    // Fallback: listen for context menu events on direct image views (non-editor contexts)
-    document.addEventListener('contextmenu', this.boundHandleContextMenu, false);
+    // In every window, ahead of Obsidian's handlers: the right-click target is kept and a rendered note's image is
+    // answered; a fallback answers context menus on direct image views (non-editor contexts).
+    this.stopFollowingDocuments = followEveryDocument(this.app.workspace, (doc) => {
+      doc.addEventListener('contextmenu', this.boundStoreContextMenuTarget, true);
+      doc.addEventListener('contextmenu', this.handleRenderedNoteMenu, true);
+      doc.addEventListener('contextmenu', this.boundHandleContextMenu, false);
+      return () => {
+        doc.removeEventListener('contextmenu', this.boundStoreContextMenuTarget, true);
+        doc.removeEventListener('contextmenu', this.handleRenderedNoteMenu, true);
+        doc.removeEventListener('contextmenu', this.boundHandleContextMenu, false);
+      };
+    });
   }
-
 
   /**
    * Resolve a right-click target to an image file and its IMG element.
@@ -195,6 +195,34 @@ export class ImageDisplayService {
   }
 
   /**
+   * Atlas' menu for an image in a rendered note, on desktop where the player window is. It runs before the note's
+   * own handlers: Obsidian opens its lightbox on a right-click there unless the click was already taken.
+   */
+  private readonly handleRenderedNoteMenu = (event: MouseEvent): void => {
+    const target = event.target as HTMLElement;
+    if (!isDesktopApp() || !target.closest(RENDERED_NOTE) || target.closest(OWN_MENU)) return;
+    const image = this.resolveImageFromTarget(target);
+    if (!image) return;
+    // Taken here, the click opens neither Obsidian's lightbox nor the browser's own image menu
+    event.preventDefault();
+    this.addImageMenuItems(Menu.forEvent(event), image.file, image.imgElement);
+  };
+
+  /** Atlas' entries in Obsidian's menu for an image in a note: show it to the players, copy it, open it outside Obsidian. */
+  private addImageMenuItems(menu: Menu, file: TFile, imgElement: HTMLImageElement): void {
+    this.addImageDisplayMenuItem(menu, file);
+    if (canCopyItems()) {
+      menu.addItem((item) => {
+        item.setTitle(t('image.copy')).setIcon('copy').onClick(() => this.copyImageToClipboard(imgElement));
+      });
+    }
+    if (!isDesktopApp()) return;
+    menu.addItem((item) => {
+      item.setTitle(t('image.openDefault')).setIcon('external-link').onClick(() => this.app.openWithDefaultApp(file.path));
+    });
+  }
+
+  /**
    * Fallback handler for direct image views (non-editor contexts like viewing an image file).
    * Rendered image embeds in markdown are handled by the editor-menu handler instead.
    */
@@ -203,11 +231,8 @@ export class ImageDisplayService {
 
     if (target.closest('.modal-container')) return;
 
-    // In markdown views, the editor-menu handler adds items to Obsidian's native menu
-    const isInMarkdownView = target.closest('.markdown-preview-view') ||
-                            target.closest('.markdown-source-view') ||
-                            target.closest('.markdown-reading-view');
-    if (isInMarkdownView) return;
+    // Notes are answered by the editor-menu handler and handleRenderedNoteMenu
+    if (target.closest('.markdown-preview-view, .markdown-source-view, .markdown-reading-view')) return;
 
     // A statblock's picture in a statblock preview or the DM screen, unless a menu of its own took the click
     const statblockImage = this.statblockImageFileAt(target);
@@ -241,7 +266,7 @@ export class ImageDisplayService {
       const activeFile = this.app.workspace.getActiveFile();
       if (activeFile && this.isImageFile(activeFile)) {
         const leafEl = target.closest('.workspace-leaf');
-        const activeLeafEl = document.querySelector('.workspace-leaf.mod-active');
+        const activeLeafEl = target.doc.querySelector('.workspace-leaf.mod-active');
         if (leafEl === activeLeafEl) imageFile = activeFile;
       }
     }
@@ -277,29 +302,20 @@ export class ImageDisplayService {
     return file instanceof TFile && this.isImageFile(file) ? file : null;
   }
 
-  /** The menu of an image shown in a view of its own or rendered in a note's reading view. */
-  private imageMenuEntries(file: TFile, imgElement: HTMLImageElement): ContextMenuEntry[] {
-    return [
-      ...desktopOnly<ContextMenuEntry>({ type: 'item', label: t('image.display'), icon: 'monitor', onClick: () => this.displayImageOnPlayerView(file) }),
-      ...this.imageActions.map((action): ContextMenuEntry => ({ type: 'item', label: action.title, icon: action.icon, onClick: () => action.run(file) })),
-      ...(canCopyItems() ? [{ type: 'item' as const, label: t('image.copy'), icon: 'copy', onClick: () => this.copyImageToClipboard(imgElement) }] : []),
-      ...desktopOnly<ContextMenuEntry>({ type: 'item', label: t('image.openDefaultMenu'), icon: 'external-link', onClick: () => this.app.openWithDefaultApp(file.path) }),
-    ];
-  }
-
   /** Atlas' menu for an image: show it to the players, copy it, open it outside Obsidian. */
   private openImageMenu(event: MouseEvent, file: TFile, imgElement: HTMLImageElement): void {
     event.preventDefault();
     event.stopPropagation();
 
-    const entries = this.imageMenuEntries(file, imgElement);
+    const entries: ContextMenuEntry[] = [
+      ...desktopOnly<ContextMenuEntry>({ type: 'item', label: t('image.display'), icon: 'monitor', onClick: () => this.displayImageOnPlayerView(file) }),
+      ...(canCopyItems() ? [{ type: 'item' as const, label: t('image.copy'), icon: 'copy', onClick: () => this.copyImageToClipboard(imgElement) }] : []),
+      ...desktopOnly<ContextMenuEntry>({ type: 'item', label: t('image.openDefaultMenu'), icon: 'external-link', onClick: () => this.app.openWithDefaultApp(file.path) }),
+    ];
 
     openContextMenuGlobal(entries, { x: event.clientX, y: event.clientY });
   }
   
-  /**
-   * Copy image to clipboard
-   */
   private async copyImageToClipboard(imgElement: HTMLImageElement): Promise<void> {
     try {
       // The clipboard is asked within the press, as WebKit demands, and takes the picture once it is drawn.
@@ -333,8 +349,10 @@ export class ImageDisplayService {
     });
   }
 
-  /** Adds the image's menu items: display on the player view (where there is a player window: not on mobile), then the actions other parts of Atlas registered. */
-  private addImageMenuItems(menu: Menu, file: TFile): void {
+  /**
+   * Add menu item to display image on player view; none where there is no player window (mobile).
+   */
+  private addImageDisplayMenuItem(menu: Menu, file: TFile): void {
     this.menusWithItems.add(menu);
     if (isDesktopApp()) menu.addItem((item) => {
       item
@@ -363,7 +381,7 @@ export class ImageDisplayService {
     try {
       // Read the image file
       const arrayBuffer = await this.app.vault.readBinary(file);
-      const blob = new Blob([arrayBuffer], { type: this.getMimeType(file.extension) });
+      const blob = new Blob([arrayBuffer], { type: mimeTypeIn('shown-image', file.extension) ?? 'image/png' });
       // An image the browser cannot open would end the player window; it is shown nowhere but as map tiles.
       const header = await imageHeader(blob);
       if (header && !decodable(header)) {
@@ -409,12 +427,13 @@ export class ImageDisplayService {
     closeButton.addEventListener('click', () => this.closeImageDisplay());
 
     const settings = SettingsService.forApp(this.app);
-    const turnOf = (): number => (settings ? tableTvOf(playerWindow, settings.getTableTvSettings(), settings.getTableTvDevice()).rotation : 0);
+    const turnOf = (): number => (settings ? tableTvOf(playerWindow, settings.get('tableTv'), settings.get('tableTvDevice')).rotation : 0);
     this.controls = new ImageOverlayControls(this.imageContainer, this.currentImage, playerWindow, () => this.closeImageDisplay(), turnOf);
 
     // A replaced image leaves above the new one, so the scrim stays dark while they crossfade
     previous?.container.before(this.imageContainer);
     playerWindowStore.setState({ imageShown: true });
+    imageDisplayChanged();
     const entrance = playImageEnter(this.imageContainer, this.imageStage, this.currentImage, previous !== null);
     // The previous image stays until the new one can paint, so the crossfade never shows an empty scrim
     if (previous) void this.leave(previous, entrance);
@@ -437,11 +456,8 @@ export class ImageDisplayService {
     return this.imageContainer !== null;
   }
 
-  /**
-   * Check if file is an image
-   */
   private isImageFile(file: TFile): boolean {
-    return IMAGE_EXTENSIONS.includes(file.extension.toLowerCase());
+    return takesExtension('shown-image', file.extension);
   }
 
   /** The longest-pathed vault image that the src's own path ends with. */
@@ -467,8 +483,7 @@ export class ImageDisplayService {
     try {
       // A resource URL: the file's place in the vault, else its path on disk
       if (isResourceUrl(src)) {
-        const bare = src.split('#', 1)[0] ?? src;
-        return resourceUrlToVaultPath(bare, vaultBasePath(this.app.vault.adapter)) ?? resourceUrlToFilePath(bare);
+        return resourceUrlToVaultPath(src, vaultBasePath(this.app.vault.adapter)) ?? resourceUrlToFilePath(src);
       }
 
       // Handle vault:// URLs
@@ -505,38 +520,21 @@ export class ImageDisplayService {
   }
 
   /**
-   * Get MIME type for file extension
-   */
-  private getMimeType(extension: string): string {
-    const mimeTypes: Record<string, string> = {
-      'png': 'image/png',
-      'jpg': 'image/jpeg',
-      'jpeg': 'image/jpeg',
-      'gif': 'image/gif',
-      'bmp': 'image/bmp',
-      'svg': 'image/svg+xml',
-      'webp': 'image/webp'
-    };
-    
-    return mimeTypes[extension.toLowerCase()] || 'image/png';
-  }
-
-  /**
    * Destroy the service
    */
   public destroy(): void {
     this.disposeImageDisplay();
 
-    document.removeEventListener('contextmenu', this.boundStoreContextMenuTarget, true);
-    document.removeEventListener('contextmenu', this.boundHandleContextMenu, false);
+    this.stopFollowingDocuments?.();
+    this.stopFollowingDocuments = null;
+    this.restoreMenus?.();
+    this.restoreMenus = null;
     this.lastContextMenuTarget = null;
 
     this.contextMenuEventRefs.forEach((eventRef) => {
       this.app.workspace.offref(eventRef);
     });
     this.contextMenuEventRefs = [];
-    this.restoreMenus?.();
-    this.restoreMenus = null;
     this.contextMenuRegistered = false;
 
     ImageDisplayService.instance = null;
@@ -562,6 +560,7 @@ export class ImageDisplayService {
     this.imageStage = null;
     this.currentImage = null;
     playerWindowStore.setState({ imageShown: false });
+    imageDisplayChanged();
     return display;
   }
 

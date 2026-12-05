@@ -1,4 +1,3 @@
-import { t } from '../../i18n';
 /**
  * Shared token sizing derived from the grid cell size.
  *
@@ -9,6 +8,7 @@ import { t } from '../../i18n';
  * cells; Small uses a smaller image in one cell, Tiny fits a quarter-cell.
  */
 
+import type { Box } from '../../vision/polygonBounds';
 
 const REFERENCE_CELL_SIZE = 70;
 const REFERENCE_STROKE_WIDTH = 4;
@@ -22,16 +22,6 @@ export function computeTokenStrokeWidth(gridSize: number): number {
 export function tokenDiameterInCells(sizeInCells: number): number {
   return 2 * sizeInCells - 1;
 }
-
-/** Named footprints offered in menus, stored as the multiplier `tokenDiameterInCells` expects. */
-export const TOKEN_SIZE_OPTIONS: ReadonlyArray<{ label: string; size: number }> = [
-  { label: t('token.size.tiny'), size: 0.75 },
-  { label: t('token.size.small'), size: 0.875 },
-  { label: t('token.size.medium'), size: 1 },
-  { label: t('token.size.large'), size: 1.5 },
-  { label: t('token.size.huge'), size: 2 },
-  { label: t('token.size.gargantuan'), size: 2.5 },
-];
 
 const CREATURE_SIZE_MULTIPLIERS: Record<string, number> = { tiny: 0.75, small: 0.875, medium: 1, large: 1.5, huge: 2, gargantuan: 2.5 };
 
@@ -64,6 +54,18 @@ export function tokenSizeFromStatblock(fields: Readonly<Record<string, unknown>>
 export function computeTokenPixelSize(gridSize: number, sizeInCells: number): number {
   const strokeWidth = computeTokenStrokeWidth(gridSize);
   return (gridSize - 2 * strokeWidth) * tokenDiameterInCells(sizeInCells);
+}
+
+/** Where a token's art lies, in world pixels: the box around its disc, and the disc's radius. */
+export interface TokenBounds {
+  box: Box;
+  radius: number;
+}
+
+/** The bounds of a token of `size` cells (a medium one without) centred on (`x`, `y`), on a grid of `gridSize` px cells. */
+export function tokenBounds({ x, y, size }: { x: number; y: number; size?: number | undefined }, gridSize: number): TokenBounds {
+  const radius = computeTokenPixelSize(gridSize, size || 1) / 2;
+  return { box: { minX: x - radius, minY: y - radius, maxX: x + radius, maxY: y + radius }, radius };
 }
 
 /** Sprite diameter the token UI is designed for: a medium token on a 70px grid. */

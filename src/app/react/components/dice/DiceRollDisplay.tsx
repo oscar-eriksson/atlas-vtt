@@ -9,7 +9,7 @@ import { throwStyle } from '../../../dice3d/diceDisplay';
 import { diceSceneToShow } from '../../../dice3d/rollPresentation';
 import { setDiceVolume, warmDiceSounds } from '../../../dice3d/audio/diceSamples';
 import { playDiceReveal } from '../../../audio/diceRevealSound';
-import { canShowDice, warmStages } from '../../../dice3d/stagePool';
+import { canShowDice, holdStageWarmUp, warmStages } from '../../../dice3d/stagePool';
 import { holdRoll } from '../../../dice3d/rollsInFlight';
 import { deviceProfile } from '../../../platform/deviceProfile';
 import type { DiceRollResult } from '../../../types/diceTypes';
@@ -89,7 +89,7 @@ export function DiceRollDisplay({ container, prepare, muted: windowMuted = false
   /** The latest roll as a screen reader hears it; a new id is a new announcement, even of the same words. */
   const [announcement, setAnnouncement] = useState<{ id: string; text: string } | null>(null);
   /** Where the dice stages live: a canvas and its context belong to one document. */
-  const stageDoc = container?.ownerDocument ?? view?.containerEl.doc ?? document;
+  const stageDoc = container?.ownerDocument ?? view?.containerEl.doc ?? activeDocument;
   const layer = useMapRollLayer();
 
   useEffect(() => {
@@ -98,7 +98,7 @@ export function DiceRollDisplay({ container, prepare, muted: windowMuted = false
       const base: PreparedDiceRoll = prepare ? prepare(raw, options.origin) : { result: raw };
       // The GM's own display marks whom each roll was shown to, as the switch stood when it came.
       const prepared: PreparedDiceRoll = settings
-        ? { ...base, audience: settings.getLocalPlayerViewSettings().showDiceRolls ? 'players' : 'gm' }
+        ? { ...base, audience: settings.get('localPlayerView').showDiceRolls ? 'players' : 'gm' }
         : base;
       setAnnouncement({ id: prepared.result.id, text: rollAnnouncement(prepared.result, prepared.audience) });
       const scene = diceSceneToShow(prepared.result, display);
@@ -125,6 +125,26 @@ export function DiceRollDisplay({ container, prepare, muted: windowMuted = false
   useEffect(() => {
     if (display !== 'card') warmStages(stageDoc, undefined, deviceProfile().budgets.diceWarmStages);
   }, [display, stageDoc]);
+
+  // ...and not while the view's map loads, nor right after it shows.
+  useEffect(() => {
+    const store = view?.atlasStore;
+    if (!store) return undefined;
+    let release: (() => void) | null = null;
+    const follow = (loading: boolean): void => {
+      if (loading && !release) release = holdStageWarmUp(stageDoc);
+      else if (!loading && release) {
+        release();
+        release = null;
+      }
+    };
+    follow(store.getState().isMapLoading);
+    const unsubscribe = store.subscribe((state) => follow(state.isMapLoading));
+    return (): void => {
+      unsubscribe();
+      release?.();
+    };
+  }, [view, stageDoc]);
 
   // Escape dismisses every roll on screen, unless something in front of the map
   // takes it (a modal, the palette, the dashboard) or someone is typing. The

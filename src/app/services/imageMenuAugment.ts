@@ -1,10 +1,16 @@
 import { Menu, type TFile } from 'obsidian';
 
+/** A vault image and the element that shows it. */
+export interface ShownImage {
+  file: TFile;
+  imgElement: HTMLImageElement;
+}
+
 export interface ImageMenuAugment {
   /** The vault image a right-click landed on, or null when it landed on none. */
-  imageAt: (target: HTMLElement) => TFile | null;
+  imageAt: (target: HTMLElement) => ShownImage | null;
   /** Adds Atlas' items for `file` to a menu that is about to open. */
-  addItems: (menu: Menu, file: TFile) => void;
+  addItems: (menu: Menu, image: ShownImage) => void;
   /** Whether Atlas' items are in the menu already, so they are never added twice. */
   hasItems: (menu: Menu) => boolean;
 }
@@ -28,10 +34,10 @@ export function augmentImageMenus(augment: ImageMenuAugment): () => void {
   Menu.prototype.showAtMouseEvent = function (this: Menu, event: MouseEvent): Menu {
     const target = event.target;
     if (target instanceof HTMLElement && !augment.hasItems(this)) {
-      const file = augment.imageAt(target);
-      if (file) {
+      const image = augment.imageAt(target);
+      if (image) {
         this.addSeparator();
-        augment.addItems(this, file);
+        augment.addItems(this, image);
       }
     }
     return original.call(this, event);

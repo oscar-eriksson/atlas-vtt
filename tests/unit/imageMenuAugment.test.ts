@@ -7,6 +7,8 @@ const file = { path: 'img/map.webp' } as never;
 let restore: (() => void) | null = null;
 afterEach(() => restore?.());
 
+const shownImage = { file, imgElement: document.createElement('img') };
+
 function event(target: HTMLElement): MouseEvent {
   return { target } as unknown as MouseEvent;
 }
@@ -16,13 +18,13 @@ describe('menus shown for an image', () => {
     const shown = vi.fn();
     Menu.prototype.showAtMouseEvent = function (): Menu { shown(); return this; };
     const addItems = vi.fn();
-    restore = augmentImageMenus({ imageAt: () => file, addItems, hasItems: () => false });
+    restore = augmentImageMenus({ imageAt: () => shownImage, addItems, hasItems: () => false });
     const menu = new Menu();
     menu.addSeparator = vi.fn().mockReturnValue(menu);
 
     menu.showAtMouseEvent(event(document.createElement('img')));
 
-    expect(addItems).toHaveBeenCalledWith(menu, file);
+    expect(addItems).toHaveBeenCalledWith(menu, shownImage);
     expect(menu.addSeparator).toHaveBeenCalled();
     expect(shown).toHaveBeenCalled();
   });
@@ -35,7 +37,7 @@ describe('menus shown for an image', () => {
     restore = augmentImageMenus({ imageAt: () => image as never, addItems, hasItems: () => has });
 
     new Menu().showAtMouseEvent(event(document.createElement('div')));
-    image = file;
+    image = shownImage;
     has = true;
     new Menu().showAtMouseEvent(event(document.createElement('img')));
 

@@ -5,7 +5,9 @@ import path from 'path';
 import fs from 'fs';
 import { desktopDependencies } from './vite/desktop-dependencies.mts';
 import { changelog } from './vite/changelog.mts';
-import { motionNativeAnimation } from './vite/motion-native-animation.mts';
+import { localePack } from './vite/locale-pack.mts';
+import { lazyInlineWorkers } from './vite/lazy-inline-workers.mts';
+import { legalCommentsOnce } from './vite/legal-comments-once.mts';
 
 const isProduction = process.env.NODE_ENV === 'production';
 const copyToTestVault = process.env.COPY_ON_CHANGE === 'true';
@@ -104,7 +106,9 @@ export default defineConfig({
   plugins: [
     changelog(),
     desktopDependencies(),
-    motionNativeAnimation(),
+    localePack(),
+    lazyInlineWorkers(),
+    legalCommentsOnce(),
     react(), // Enable React support
     copyFilesPlugin() // Add our custom plugin
   ],
@@ -158,7 +162,6 @@ export default defineConfig({
  * Third-party components retain their own licenses:
  * https://github.com/atlas-vtt/atlas-vtt/blob/main/THIRD_PARTY_NOTICES.md
  */`,
-        dir: 'dist',
         format: 'cjs',
         exports: 'named',
         codeSplitting: false,
@@ -168,6 +171,13 @@ export default defineConfig({
         assetFileNames: (assetInfo) =>
           assetInfo.name?.endsWith('.css') ? 'styles.css' : assetInfo.name ?? '[name][extname]',
       },
+    },
+  },
+  worker: {
+    rolldownOptions: {
+      // Vite leaves a worker's comments at rolldown's default, which keeps the minifier's `@__PURE__` marks
+      // in the worker code the bundle holds as text. The licences of bundled code stay.
+      output: { comments: { legal: true, annotation: false, jsdoc: false } },
     },
   },
   // Read only by the CSS minifier above, whose Vite default drops legal comments. Scripts are Oxc's since Vite 8,

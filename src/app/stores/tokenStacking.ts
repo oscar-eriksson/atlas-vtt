@@ -9,6 +9,16 @@ import type { LevelLink, LevelSurface } from '../types/sceneLevelTypes';
 const layerOf = (token: TokenEntity): number => token.layer ?? 0;
 
 /**
+ * Each token's place in the pile, 0 at the bottom: by `layer`, tokens of one layer in the order the
+ * map lists them. A token's art and everything it shows around itself take this place, so a pile
+ * looks the same however its art arrived.
+ */
+export function pilePlaces(tokens: Readonly<Record<string, TokenEntity>>): Map<string, number> {
+  const pile = Object.values(tokens).sort((a, b) => layerOf(a) - layerOf(b));
+  return new Map(pile.map((token, place) => [token.id, place]));
+}
+
+/**
  * Puts the tokens on top of every other token of the map, in the order they lie in among
  * themselves: the token put on a square last covers the ones that were there. Tokens that
  * already lie above all others stay as they are. Changes `tokens` in place (a store draft).
@@ -47,19 +57,17 @@ export interface PlacedTokensState {
     measures?: Record<string, KeptMeasure> | undefined;
   };
   levels?: SceneLevels;
-  _audioDirty: boolean;
 }
 
 /**
  * Puts tokens down: each at its place (facing the way it is given, if it is), all of them on top of
- * every other token (`raiseTokens`), and flags the move for spatial audio. A token put down inside
+ * every other token (`raiseTokens`). A token put down inside
  * stairs (`linkLandings`) that lead to one level goes to that level, at the same place, in the same
  * write; where they offer several, it stays and the caller may offer the choice (`linkChoice`). A
  * token that ends where its level has no floor (an opening, or where the view draws its map
  * transparent: `art`, `floorBelow`) falls to the first level below that has, in the same write; over
  * a chasm it stays. A token that changes level takes its auras along. Changes only what the scene
- * saves and undoes (the tokens' places, order and levels, and their auras' levels) and the audio
- * flag; letting go of held tokens is pointer state, which `dropTokens` does.
+ * saves and undoes (the tokens' places, order and levels, and their auras' levels); letting go of held tokens is pointer state, which `dropTokens` does.
  * Tokens not listed keep their objects. Changes `state` in place (a store draft); returns nothing,
  * so a recipe may hand its call on.
  */
@@ -88,5 +96,4 @@ export function placeTokens(state: PlacedTokensState, positions: readonly TokenP
   const climbed = positions.filter(({ id }, index) => tokens[id]?.level !== levelsBefore[index]).map(({ id }) => id);
   if (climbed.length > 0) aurasToTokenLevels(state.objects, climbed);
   raiseTokens(tokens, positions.map(({ id }) => id));
-  state._audioDirty = true;
 }

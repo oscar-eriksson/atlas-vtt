@@ -4,11 +4,14 @@ import { page } from 'vitest/browser';
 import { createStore } from 'zustand/vanilla';
 import css from '../../styles/main.scss?inline';
 import { PlayerWidgetBar } from '../../src/app/services/PlayerWidgetBar';
-import { entryTokenOf, playerInitiativeList, renderPlayerInitiative, type PlayerInitiativeEntry } from '../../src/app/services/playerInitiativeList';
+import type { PlayerInitiativeEntry } from '../../src/app/services/playerInitiativeList';
+import { playersListOf } from '../helpers/playersInitiative';
+import { renderPlayerInitiative } from '../../src/app/services/playerInitiativeView';
 import type { SettingsService } from '../../src/app/services/SettingsService';
 import type { PlayersListEdge } from '../../src/app/initiative/initiativeLayout';
 import type { CounterWidget } from '../../src/app/types/widgetTypes';
 import type { Character } from '../../src/app/types';
+import { preferenceReader } from '../mocks/preferenceReader';
 
 const THEME = `
   body { margin: 0; font: 13px/1.5 sans-serif; --background-primary: #1e1e1e; --background-modifier-border: #363636; --text-normal: #dadada;
@@ -21,8 +24,10 @@ const counter = (id: string, label: string, order: number): CounterWidget => ({
 
 function settingsFor(edges: PlayersListEdge[]): SettingsService {
   return {
-    getLocalPlayerViewSettings: () => ({ showWidgets: true }),
-    initiativeLayout: () => ({ fromTurn: true, dock: edges[0]!, edges, facesPlayers: edges[0] !== 'right' }),
+    get: preferenceReader({
+      localPlayerView: () => ({ showWidgets: true }),
+      initiativeLayout: () => ({ fromTurn: true, dock: edges[0]!, edges, facesPlayers: edges[0] !== 'right' }),
+    }),
     onChange: () => () => undefined,
   } as unknown as SettingsService;
 }
@@ -42,11 +47,10 @@ function showPlayerView(edges: PlayersListEdge[], labels: string[], combatants: 
   bar.mount(layer);
   const widgets = Object.fromEntries(labels.map((label, index) => [`w${index}`, counter(`w${index}`, label, index)]));
   bar.present(createStore(() => ({ widgetSettings: { widgets, globalVisible: true, position: 'top', scale: 1 }, widgetValues: {} })) as never);
-  const list = playerInitiativeList(
+  const list = playersListOf(
     { entries: Array.from({ length: combatants }, (_, index) => entryOf(index)), isActive: true, round: 1 },
-    (_, index) => entryTokenOf(creature(index), [], []),
-    { mode: 'turn-order', roll: '1d20', firstSide: 'players' },
-    true,
+    Object.fromEntries(Array.from({ length: combatants }, (_, index) => [`t${index}`, creature(index)])),
+    { initiative: { mode: 'turn-order', roll: '1d20', firstSide: 'players' } },
   );
   for (const dock of edges) renderPlayerInitiative(layer, list, { showNames: false, mapShowsNameplates: false, portraitSrc: (src) => src, fromTurn: true, dock });
   return { layer, bar };
@@ -98,8 +102,10 @@ describe('the players\' widgets beside a horizontal initiative list', () => {
     let edges: PlayersListEdge[] = ['right'];
     const listeners: (() => void)[] = [];
     const settings = {
-      getLocalPlayerViewSettings: () => ({ showWidgets: true }),
-      initiativeLayout: () => ({ fromTurn: true, dock: edges[0]!, edges, facesPlayers: edges[0] !== 'right' }),
+      get: preferenceReader({
+        localPlayerView: () => ({ showWidgets: true }),
+        initiativeLayout: () => ({ fromTurn: true, dock: edges[0]!, edges, facesPlayers: edges[0] !== 'right' }),
+      }),
       onChange: (listener: () => void) => { listeners.push(listener); return () => undefined; },
     } as unknown as SettingsService;
     const bar = new PlayerWidgetBar(settings);

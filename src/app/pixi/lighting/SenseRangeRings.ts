@@ -10,11 +10,14 @@ import { sightSources } from '../../vision/sight';
 import type { SightRules } from '../../vision/sightRules';
 import type { MapBounds } from '../../vision/visibility';
 import type { VisionCone } from '../../vision/visionCone';
+import { inBox, type Box } from '../../vision/polygonBounds';
+import { cameraBox, grownBox } from '../utils/shownView';
 import { canvasBadgeColors } from '../utils/canvasBadgeColors';
 import { destroyTree } from '../utils/destroyTree';
 import { senseRings, type SenseRing, type SenseRings } from './senseRings';
 import { levelObjects } from '../../levels/levelObjects';
 import { mapTokens } from '../../tokens/offMap';
+import { uiCorner } from '../utils/squareCorners';
 
 /** Screen pixels. */
 const LINE_WIDTH = 1.25;
@@ -36,14 +39,6 @@ const LABEL_STEP = (24 * Math.PI) / 180;
 const FIRST_LABEL = -Math.PI / 3;
 /** More selected tokens than this draw no rings: they would cover the map. */
 const MAX_TOKENS = 4;
-
-/** The part of the map the screen shows, in world pixels. */
-interface Rect {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
 
 export interface SenseRangeRingsDeps {
   viewport: Viewport;
@@ -133,13 +128,9 @@ export class SenseRangeRings {
   }
 
   /** The part of the map on screen, a dash and a half wider on every side; null for a viewport that does not tell its size. */
-  private onScreen(zoom: number): Rect | null {
-    const { position, screenWidth, screenHeight } = this.deps.viewport;
-    if (!(screenWidth > 0) || !(screenHeight > 0)) return null;
-    const margin = 16 / zoom;
-    const left = -position.x / zoom;
-    const top = -position.y / zoom;
-    return { left: left - margin, top: top - margin, right: left + screenWidth / zoom + margin, bottom: top + screenHeight / zoom + margin };
+  private onScreen(zoom: number): Box | null {
+    const camera = cameraBox(this.deps.viewport);
+    return camera && grownBox(camera, { world: 16 / zoom });
   }
 
   /** The texts of the labels shown now. */
@@ -147,7 +138,7 @@ export class SenseRangeRings {
     return [...this.pool.keys()].map((key) => key.split('|')[1]!);
   }
 
-  private drawToken({ center, rings, cone, coneReach }: SenseRings, zoom: number, screen: Rect | null, keyOf: (text: string) => string): void {
+  private drawToken({ center, rings, cone, coneReach }: SenseRings, zoom: number, screen: Box | null, keyOf: (text: string) => string): void {
     const pixel = 1 / zoom;
     const g = this.lines;
     // Dark under light: first every hairline, then every line, so no line is cut by another's rim.
@@ -178,7 +169,7 @@ export class SenseRangeRings {
    * one length on screen at every zoom. A ring too long to dash all around is dashed only where
    * the screen shows it.
    */
-  private trace(center: Point, ring: SenseRing, zoom: number, screen: Rect | null): void {
+  private trace(center: Point, ring: SenseRing, zoom: number, screen: Box | null): void {
     const g = this.lines;
     const { start, sweep } = arcOf(ring);
     const dashes = DASHES[ring.style];
@@ -196,7 +187,7 @@ export class SenseRangeRings {
       const from = start + i * step;
       const x = center.x + Math.cos(from) * ring.radius;
       const y = center.y + Math.sin(from) * ring.radius;
-      if (cull && (x < cull.left || x > cull.right || y < cull.top || y > cull.bottom)) continue;
+      if (cull && !inBox({ x, y }, cull)) continue;
       g.moveTo(x, y);
       g.arc(center.x, center.y, ring.radius, from, from + on);
     }
@@ -232,7 +223,7 @@ function dashCount(ring: SenseRing, zoom: number): number {
 
 function drawLabel(text: string): Container {
   const colors = canvasBadgeColors();
-  const font = getComputedStyle(document.body).getPropertyValue('--font-interface').trim() || FALLBACK_FONT;
+  const font = getComputedStyle(activeDocument.body).getPropertyValue('--font-interface').trim() || FALLBACK_FONT;
   const label = new Text({
     text,
     style: new TextStyle({ fontFamily: font, fontSize: LABEL_FONT_SIZE, fontWeight: '500', fill: colors.stroke }),
@@ -244,8 +235,8 @@ function drawLabel(text: string): Container {
   badge.addChild(
     new Graphics()
       // A dark hairline keeps the badge's edge on a map as light as the badge.
-      .roundRect(-width / 2 - 0.5, -height / 2 - 0.5, width + 1, height + 1, LABEL_RADIUS + 0.5).stroke({ width: 1, color: 0x000000, alpha: 0.35 })
-      .roundRect(-width / 2, -height / 2, width, height, LABEL_RADIUS).fill({ color: colors.background, alpha: 0.94 }),
+      .roundRect(-width / 2 - 0.5, -height / 2 - 0.5, width + 1, height + 1, uiCorner(LABEL_RADIUS + 0.5)).stroke({ width: 1, color: 0x000000, alpha: 0.35 })
+      .roundRect(-width / 2, -height / 2, width, height, uiCorner(LABEL_RADIUS)).fill({ color: colors.background, alpha: 0.94 }),
     label,
   );
   label.position.set(-label.width / 2, -label.height / 2);

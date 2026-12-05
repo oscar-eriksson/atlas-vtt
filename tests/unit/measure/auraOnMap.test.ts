@@ -5,7 +5,7 @@ import type { MeasurementSettings } from '../../../src/app/grid/measurementForma
 import type { KeptMeasure } from '../../../src/app/measure/measureTypes';
 import { handleDrag, sameDragChanges } from '../../../src/app/pixi/measure/measureHandleDrag';
 import type { MeasurePlayersView } from '../../../src/app/pixi/measurePartsVisibility';
-import { captureWithLayerVisibility } from '../../../src/app/pixi/playerSafeFrame';
+import { captureWithLayerVisibility } from '../../helpers/layerCapture';
 import { getHistoryStore } from '../../../src/app/stores/history';
 import type { TokenEntity } from '../../../src/app/types';
 import { finishMeasureExits, GRID, measureScene, type MeasureScene } from '../../helpers/measureScene';
@@ -190,7 +190,7 @@ describe('the handles of an aura', () => {
 });
 
 describe('who is shown an aura', () => {
-  const view: MeasurePlayersView = { footprints: () => [], seenAtStart: () => () => true, seenOnCanvas: () => null };
+  const view: MeasurePlayersView = { footprints: () => [], seenAtStart: () => () => true, seenOnCanvas: () => null, onChange: () => () => undefined };
   const shown = (s: MeasureScene, seen: (id: string) => boolean): { bodies: number; labels: string[] } => {
     let result = { bodies: 0, labels: [] as string[] };
     captureWithLayerVisibility(s.measure.getPlayerViewLayers(seen), () => undefined, () => {
@@ -204,7 +204,7 @@ describe('who is shown an aura', () => {
     s.measure.playersView = view;
     expect(shown(s, () => true)).toEqual({ bodies: 1, labels: ['10ft'] });
     expect(shown(s, (token) => token !== 'hero')).toEqual({ bodies: 0, labels: [] });
-    s.store.getState().updateMeasure(id, { hidden: true });
+    s.store.getState().patchObject('measures', id, { hidden: true });
     expect(shown(s, () => true)).toEqual({ bodies: 0, labels: [] });
     // The GM's canvas shows it all the while.
     expect(bodies(s)).toHaveLength(1);
@@ -214,7 +214,7 @@ describe('who is shown an aura', () => {
     const { s, id } = scene();
     s.store.getState().addMeasure({ shape: 'circle', points: [cell(1, 1), cell(3, 1)] });
     expect(s.measure.measurements.get().kept.map(({ follows, aura }) => [follows, aura])).toEqual([['hero', 10], [undefined, undefined]]);
-    s.store.getState().updateMeasure(id, { hidden: true });
+    s.store.getState().patchObject('measures', id, { hidden: true });
     expect(s.measure.measurements.get().kept.map(({ follows }) => follows)).toEqual([undefined]);
   });
 });

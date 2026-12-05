@@ -233,7 +233,7 @@ describe('the bar above a selection, under a finger', () => {
   it('with Select more on, taps gather tokens, Delete removes them all in one undo step, and Done ends it', async () => {
     const m = await scene();
     const other: Character = { id: 'other', x: OTHER.x, y: OTHER.y, size: 1, imagePath: '', kind: 'character', name: 'Other' };
-    act(() => m.store.getState().addToken(other));
+    act(() => m.store.getState().addTokens([other])[0]!);
     await expect.poll(() => Object.keys(m.tokens.getTokenSprites()).length).toBe(2);
     getHistoryStore(m.store)?.getState().clear();
     await tap(TOKEN);
@@ -297,7 +297,7 @@ describe('the bar above a selection, under a mouse', () => {
 
   it('is there with the setting on: a tool bar\'s buttons without words, each with its tooltip', async () => {
     pointer.coarse = false;
-    const m = await scene((made) => new SettingsService(made.obsidian).setSelectionBarShown(true));
+    const m = await scene((made) => new SettingsService(made.obsidian).set('selectionBar', true));
     act(() => m.store.getState().setSelection(['token']));
     await settled();
     expect(buttons().map(nameOf)).toEqual(['Select more', 'Edit token', 'Duplicate', 'Delete', 'More']);

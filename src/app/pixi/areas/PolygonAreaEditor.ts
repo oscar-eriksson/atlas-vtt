@@ -10,7 +10,7 @@ import type { PolygonAreaOverlay } from './PolygonAreaOverlay';
 /** What a press needs of the pointer event: Alt places a corner freely, without snapping. */
 export type AreaKeys = { altKey: boolean };
 
-/** What a tool that draws areas takes of the pointer, from the token renderer's viewport dispatch. */
+/** What a tool that draws areas takes of the pointer, from the map's pointer (`MapPointer`). */
 export interface AreaToolPointer {
   /** A left press at a world point; true when the tool took it. */
   pointerDown(point: Point, keys: AreaKeys): boolean;
@@ -18,6 +18,8 @@ export interface AreaToolPointer {
   pointerUp(): void;
   doubleClick(): void;
   cursorAt(point: Point): string;
+  /** An area is being drawn or a corner dragged. */
+  busy(): boolean;
 }
 
 /** How the editor reads and writes one kind of area in the view's store. */
@@ -98,6 +100,10 @@ export class PolygonAreaEditor<Area extends PolygonArea> implements AreaToolPoin
   /** An area is being drawn. */
   get drawing(): boolean {
     return this.draft.length > 0;
+  }
+
+  busy(): boolean {
+    return this.drawing || this.drag !== null;
   }
 
   protected get shown(): boolean {

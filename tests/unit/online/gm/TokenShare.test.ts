@@ -3,7 +3,7 @@ import { computeTokenPixelSize } from '../../../../src/app/pixi/token-renderer/t
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from '../../../../src/app/online/gm/assetServe.ts';
 import { ringColour } from '../../../../src/app/online/gm/scenePicture.ts';
-import { TOKEN_INTERVAL_MS, TOKEN_POLL_MS } from '../../../../src/app/online/gm/TokenShare.ts';
+import { TOKEN_INTERVAL_MS } from '../../../../src/app/online/gm/TokenShare.ts';
 import { fakeStoring, storedRef } from './fakeStoring.ts';
 import { GRID_SIZE, sceneState, shareHarness, token, tokenLists, type ShareHarness } from './shareHarness.ts';
 
@@ -46,7 +46,8 @@ describe('the tokens players see', () => {
     await table.advance(TOKEN_INTERVAL_MS);
     expect(lastList(table)?.tokens).toHaveLength(1);
     table.perception = (id) => (id === 'b' ? 'sensed' : 'seen');
-    await table.advance(TOKEN_POLL_MS);
+    table.sightChanged();
+    await table.advance(TOKEN_INTERVAL_MS);
     expect(lastList(table)?.tokens).toEqual([]);
   });
 
@@ -83,11 +84,12 @@ describe('the tokens players see', () => {
     await table.advance(TOKEN_INTERVAL_MS);
     expect(tokenLists(table.sent)).toEqual([]);
     table.rendered = true;
-    await table.advance(TOKEN_POLL_MS);
+    table.sightChanged();
+    await table.advance(TOKEN_INTERVAL_MS);
     expect(lastList(table)?.tokens).toHaveLength(1);
     const count = table.sent.length;
     await table.set({ ...withTokens(token('a', { x: 500 })), isMapLoading: true });
-    await table.advance(TOKEN_POLL_MS * 2);
+    await table.advance(2000);
     expect(table.sent.length).toBe(count);
   });
 
@@ -109,6 +111,39 @@ describe('token artwork', () => {
     await table.advance(TOKEN_INTERVAL_MS);
     const arts = lastList(table)?.tokens.map((entry) => entry.art) ?? [];
     expect(arts).toEqual([null, await storedRef(new Uint8Array([7, 8, 9]), 'image/webp')]);
+  });
+
+  it('of a video goes as its first frame, with the video itself beside it by the id the store keeps it under', async () => {
+    const poster = new Uint8Array([10, 11, 12]);
+    const clip = new Uint8Array([20, 21, 22, 23]);
+    const initial = withTokens(token('a'), token('v', { imagePath: 'art/v.webm' }));
+    const table = shareHarness(initial, new Map([...ART, ['art/v.webm', poster]]));
+    table.videos.set('art/v.webm', clip);
+    table.share.start();
+    await table.set(initial);
+    await table.advance(TOKEN_INTERVAL_MS);
+    await table.advance(TOKEN_INTERVAL_MS);
+    const [still, playing] = lastList(table)?.tokens ?? [];
+    expect(playing?.art).toEqual(await storedRef(poster, 'image/png'));
+    expect(playing?.video).toEqual(await storedRef(clip, 'video/webm'));
+    expect(still?.art).toEqual(await storedRef(new Uint8Array([4, 5, 6]), 'image/webp'));
+    expect(still !== undefined && 'video' in still).toBe(false);
+    expect(JSON.stringify(table.sent)).not.toMatch(/art\/v/);
+  });
+
+  it('of a video the store does not keep goes as its first frame alone', async () => {
+    const poster = new Uint8Array([10, 11, 12]);
+    const clip = new Uint8Array([20, 21, 22, 23]);
+    const refused = await sha256Hex(clip);
+    const initial = withTokens(token('v', { imagePath: 'art/v.mp4' }));
+    const table = shareHarness(initial, new Map([...ART, ['art/v.mp4', poster]]), undefined, undefined, fakeStoring((hash) => hash === refused, (path) => (path === 'art/v.mp4' ? clip : undefined)));
+    table.share.start();
+    await table.set(initial);
+    await table.advance(TOKEN_INTERVAL_MS);
+    await table.advance(TOKEN_INTERVAL_MS);
+    const [playing] = lastList(table)?.tokens ?? [];
+    expect(playing?.art).toEqual(await storedRef(poster, 'image/png'));
+    expect(playing !== undefined && 'video' in playing).toBe(false);
   });
 });
 

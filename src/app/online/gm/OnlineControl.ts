@@ -1,6 +1,7 @@
 import { type App, type WorkspaceLeaf } from 'obsidian';
 import { showNotice } from '../../ui/notice';
-import { activeAtlasLeaf, activeStore, sceneStoreOf, selectedTokenIds, workScene, type WorkScene } from './atlasView.ts';
+import { selectedTokenIds, workScene, type WorkScene } from './atlasView.ts';
+import { activeAtlasLeaf, activeStore, sceneStoreOf } from './mapViewOf.ts';
 import type { CampaignPlayer } from '../../campaigns/players/playersFile';
 import { BookShelf } from './book/BookShelf.ts';
 import { CAMPAIGNS_LOADING_TEXT, linkRefusal, NO_CAMPAIGN_TEXT, NO_TABLE_TEXT, renewLink, type TableSeats } from './campaignSeats.ts';
@@ -12,15 +13,19 @@ import { OnlineTable } from './OnlineTable.ts';
 import type { KnownPlayer, Ownership } from './ownership.ts';
 import { clearDrawnBy, drawnBy } from './playerDrawingsClear.ts';
 import { giveTokens, markTokens, playerTokenRows, type PlayerTokenRow } from './playerTokenRows.ts';
-import { presentOnPlayerView, presentedSceneSource, showPresentedElsewhere, type ShownElsewhere } from './presentedScene.ts';
+import { presentOnPlayerView } from './presentedScene.ts';
+import { presentedSceneOf } from '../../services/presentedScene';
 import type { SavedTable } from './savedTable.ts';
 import { RELAY_ORIGIN } from './servers.ts';
 import type { TableCampaigns } from './tableCampaigns.ts';
 import { createCampaignTable, NO_ACCOUNT, refused, startBlock, type HostAccount } from './tableStart.ts';
 import type { TableStatus } from './TableConnection.ts';
+import { relayOutbox, type OpenOutbox } from './tableOutbox.ts';
 import type { LostTable } from './tableEnd.ts';
 import { t } from '../../i18n';
 import type { TableAssets } from './assets/tableAssets.ts';
+import { playerWindowStore } from '../../stores/playerWindowStore';
+import { tableControlsStore } from '../../stores/tableControlsStore';
 
 /**
  * The GM's side of online play, free of any panel: start and stop a table of a campaign, which this
@@ -42,14 +47,14 @@ export class OnlineControl {
   private ended: LostTable | null = null;
   private readonly listeners = new Set<() => void>();
   private readonly account: HostAccount;
-  /** Atlas told that players see its presented scene online, while a table runs. */
-  private shown: ShownElsewhere | null = null;
+  /** Stops telling Atlas that players see its presented scene online; null while it is not told. */
+  private shown: (() => void) | null = null;
   /** Stops following what is played, which only matters while a table runs. */
   private unwatch = (): void => undefined;
   /** The running table's log, kept with it and told to its panels. */
   readonly logs: LogKeeper;
 
-  constructor(app: App, ownership: Ownership, private readonly campaigns: TableCampaigns, save: (table: SavedTable | null) => void = () => undefined, account: HostAccount = NO_ACCOUNT, logStore?: LogStore, private readonly shelf = new BookShelf()) {
+  constructor(app: App, ownership: Ownership, private readonly campaigns: TableCampaigns, save: (table: SavedTable | null) => void = () => undefined, account: HostAccount = NO_ACCOUNT, logStore?: LogStore, private readonly shelf = new BookShelf(), private readonly outbox: OpenOutbox = relayOutbox) {
     this.app = app;
     this.ownership = ownership;
     this.save = save;
@@ -291,7 +296,7 @@ export class OnlineControl {
     const closings = this.closings;
     // The salt is asked for beside the table, so the first references already carry their ids.
     void this.account.assets?.salt.ensure();
-    const made = await createCampaignTable(this.campaigns, campaignId, token, this.account, (level) => rememberMinLevel(this.app, level)).finally(() => (this.starting = false));
+    const made = await createCampaignTable(this.campaigns, campaignId, token, this.account, this.outbox, (level) => rememberMinLevel(this.app, level)).finally(() => (this.starting = false));
     this.changed();
     if (made === null || closings !== this.closings) return null;
     // A new table's log is empty: the last table's goes.
@@ -308,7 +313,7 @@ export class OnlineControl {
     this.keep(saved);
     this.ownership.bind(seats);
     this.campaigns.bound(saved.campaignId);
-    const table = new OnlineTable(this.app, RELAY_ORIGIN, saved, saved.mapPath, this.ownership, seats, saved.gate, {
+    const table = new OnlineTable(this.app, RELAY_ORIGIN, saved, this.outbox, saved.mapPath, this.ownership, seats, saved.gate, {
       status: () => {
         // A welcome says what the relay needs now; an older relay names nothing and needs nothing.
         if (table.status === 'online') rememberMinLevel(this.app, table.minLevel ?? 0);
@@ -386,15 +391,18 @@ export class OnlineControl {
 
   /**
    * Keeps Atlas told that players see its presented scene online for as long as a table runs, so
-   * the eye on a scene tab moves the table instead of opening the local player window. A reloaded
-   * Atlas has a presented scene of its own, which is told again at the next change.
+   * the eye on a scene tab moves the table instead of opening the local player window.
    */
   private syncShown(): void {
-    const source = this.current === null ? null : presentedSceneSource(this.app);
-    if (this.shown !== null && this.shown.source !== source) {
-      this.shown.stop();
+    const online = this.current !== null;
+    // The player window bar shows while a table runs; a pause of online players ends with their table
+    if (tableControlsStore.getState().online !== online) {
+      tableControlsStore.setState(online ? { online } : { online, paused: playerWindowStore.getState().isFrozen });
+    }
+    if (this.current === null && this.shown !== null) {
+      this.shown();
       this.shown = null;
     }
-    if (this.current !== null && this.shown === null) this.shown = showPresentedElsewhere(this.app);
+    if (this.current !== null && this.shown === null) this.shown = presentedSceneOf(this.app).showElsewhere();
   }
 }

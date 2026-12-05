@@ -16,6 +16,8 @@ import type { KeptMeasure } from '../measure/measureTypes';
 import type { TurnMove } from '../measure/turnMoves';
 import type { SavedPlayerFrame } from './playerCamera';
 import type { SceneSound } from '../sound/soundTypes';
+import type { FogLook } from '../fog/fogLook';
+import type { SceneWeather } from '../lighting/sceneWeather';
 
 /** Data read from a map view, independent of the store and persistence services. */
 export interface ViewState extends ViewUIState {
@@ -86,7 +88,6 @@ export interface ViewState extends ViewUIState {
     measures?: Record<string, KeptMeasure>;
   };
 
-  // Camera state
   camera: CameraState;
 
   /** Dynamic lighting of the scene; saved with the map, never undo-tracked. */
@@ -95,6 +96,10 @@ export interface ViewState extends ViewUIState {
   playerFrames: SavedPlayerFrame[];
   /** The moods this scene links to; saved with the map, never undo-tracked. */
   sound: SceneSound | null;
+  /** What the fog looks like where it covers; saved with the map, never undo-tracked. */
+  fogLook: FogLook;
+  /** The weather over the scene, null for none; saved with the map, never undo-tracked. Read with `readSceneWeather`. */
+  weather: SceneWeather | null;
   /** What the players' tokens have explored, as a PNG data URL; saved with the map, never undo-tracked. */
   exploredMask: string | null;
   /** The explored memories of the levels above the first, by level id; the first level's is `exploredMask`. */
@@ -145,14 +150,12 @@ export interface ViewState extends ViewUIState {
   selectionMode: 'box' | 'lasso';
   selectedIds: string[];
 
-  // Drag state
   isDragging: boolean;
 
   // Widget settings
   widgetSettings: WidgetSettings;
   widgetValues: Record<string, number>; // Widget values separate from definitions
 
-  // Player view state
   isPlayerView: boolean;
 
   // GM view toggle (semi-transparent fog vs fully opaque)
@@ -161,10 +164,6 @@ export interface ViewState extends ViewUIState {
   // DM screen state
   dmNotePath: string | null;
 
-  // Collection management
-  currentCollectionId?: string;
-
-  // Token settings
   tokenSettings: {
     showNameplates: boolean;
     /** Keys of the collection's resources this map does not show to the GM; see `resources/sceneVisibility.ts`. */
@@ -180,6 +179,14 @@ export interface ViewState extends ViewUIState {
   // Dice roll log (persisted per map, capped at 20 entries)
   diceLog: DiceRollResult[];
 }
+
+/** Token display settings of a map that never set its own. */
+export const DEFAULT_TOKEN_SETTINGS: Readonly<ViewState['tokenSettings']> = {
+  showNameplates: false,
+  hiddenResources: [],
+  showInstanceBadges: true,
+  tokenRingSize: 1,
+};
 
 /** Data for a new token; the store assigns the id (unless given), kind default and instance number. */
 export type TokenInput = Omit<TokenEntity, 'id' | 'kind'> & { kind?: 'token' | 'character'; id?: string };

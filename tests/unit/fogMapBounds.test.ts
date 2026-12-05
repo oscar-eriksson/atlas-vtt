@@ -3,10 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Container, Sprite } from 'pixi.js';
 import { EventEmitter } from 'eventemitter3';
 import { createStore, type StoreApi } from 'zustand/vanilla';
+import { PLAIN_FOG_LOOK } from '../../src/app/fog/fogLook';
 import { DEFAULT_FOG_TOOL, type FogToolChoices } from '../../src/app/fog/fogToolChoices';
 import { FogOfWarRenderer } from '../../src/app/pixi/fog/FogOfWarRenderer';
 import type { MapRect } from '../../src/app/grid/cellNumbering';
 import type { ViewAtlasState } from '../../src/app/storeFactory';
+import { viewAudience } from '../helpers/viewAudience';
 
 interface SceneState {
   mapPath: string;
@@ -28,13 +30,13 @@ function fogOverMap(isMapLoading: boolean): { store: StoreApi<SceneState>; show:
   // jsdom has no Canvas 2D implementation.
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(new Proxy({}, { get: () => (): void => undefined }) as never);
   const store = createStore<SceneState>(() => ({
-    mapPath: 'scenes/Old.atlasmap', isMapLoading, isPlayerView: false, isGMView: true, activeTool: 'select', fogTool: DEFAULT_FOG_TOOL, objects: { fog: {} },
+    mapPath: 'scenes/Old.atlasmap', isMapLoading, isPlayerView: false, isGMView: true, activeTool: 'select', fogTool: DEFAULT_FOG_TOOL, fogLook: PLAIN_FOG_LOOK, objects: { fog: {} },
   }));
   const events = new EventEmitter();
   let shown: MapRect | null = null;
   const renderer = new FogOfWarRenderer(
     Object.assign(new Container(), { options: {} }) as never, { canvas: createEl('canvas') } as never, events as never,
-    store as unknown as StoreApi<ViewAtlasState>, () => shown,
+    store as unknown as StoreApi<ViewAtlasState>, () => shown, viewAudience(store as never).audience,
   );
   const preview = renderer.getContainer().children.find((child) => child instanceof Sprite && child.zIndex === 999)!;
   return {

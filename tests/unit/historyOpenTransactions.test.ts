@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { act, fireEvent, renderHook } from '@testing-library/react';
 import { openAudioConfigPanel } from '../../src/app/pixi/audio/AudioConfigPanel';
 import { useGestureTransactions } from '../../src/app/pixi/lighting/useGestureTransactions';
-import { closeStalePopovers } from '../../src/app/pixi/lighting/popoverGuards';
 import type { SoundRegistry } from '../../src/app/audio/SoundRegistry';
 import { createViewAtlasStore, type ViewAtlasStore } from '../../src/app/storeFactory';
 import { getHistoryStore, runUntracked, type HistoryState } from '../../src/app/stores/history';
@@ -20,8 +19,8 @@ function audioScene(): { store: ViewAtlasStore; history: () => HistoryState; aud
   const { app } = createInMemoryApp();
   const store = createViewAtlasStore(app, `open-transactions-${Math.random()}`);
   store.setState({ persistenceEnabled: false });
-  const audio = store.getState().addAudio({ x: 0, y: 0, innerRadius: 70, outerRadius: 140, volume: 0.5, soundId: 'fire', loop: true });
-  const piece = store.getState().addToken({ x: 0, y: 0, imagePath: 'art/x.png' });
+  const audio = store.getState().addObject('audios', { x: 0, y: 0, innerRadius: 70, outerRadius: 140, volume: 0.5, soundId: 'fire', loop: true });
+  const piece = store.getState().addTokens([{ x: 0, y: 0, imagePath: 'art/x.png' }])[0]!;
   const history = getHistoryStore(store)!;
   history.getState().clear();
   return { store, history: () => history.getState(), audio, piece };
@@ -55,7 +54,7 @@ describe('undo and redo while the audio panel holds its edit open', () => {
 
   it('takes back a file renamed while the panel was open together with the panel\'s step', () => {
     const { store, history, audio, piece } = audioScene();
-    const other = store.getState().addToken({ x: 0, y: 0, imagePath: 'art/y.png' });
+    const other = store.getState().addTokens([{ x: 0, y: 0, imagePath: 'art/y.png' }])[0]!;
     history().clear();
     store.getState().moveToken(piece, 70, 0);
     act(() => openAudioConfigPanel(audio, store, registry));
@@ -73,7 +72,7 @@ describe('undo and redo during a light\'s ring drag', () => {
 
   function dragScene(): ReturnType<typeof setup> & { piece: string } {
     const scene = setup();
-    const piece = scene.store.getState().addToken({ x: 0, y: 0, imagePath: 'art/x.png' });
+    const piece = scene.store.getState().addTokens([{ x: 0, y: 0, imagePath: 'art/x.png' }])[0]!;
     getHistoryStore(scene.store)!.getState().clear();
     scene.store.getState().moveToken(piece, 70, 0);
     return { ...scene, piece };
@@ -107,8 +106,7 @@ describe('undo and redo during a light\'s ring drag', () => {
   it('bring back a light that the undo took away under the drag, as it was dragged', async () => {
     const { store, press, move } = setup();
     const history = getHistoryStore(store)!;
-    store.subscribe(closeStalePopovers);
-    const lantern = store.getState().addLight({ x: 400, y: 300, emission: { ...genericLight('torch'), kind: 'torch' } });
+    const lantern = store.getState().addObject('lights', { x: 400, y: 300, emission: { ...genericLight('torch'), kind: 'torch' } });
     store.getState().openLightPopover(lantern);
     press(400, 20);
     move(400, 87);
@@ -125,14 +123,14 @@ describe('undo and redo between the writes of a slider gesture', () => {
   it('give the slices of before after every press', () => {
     const { store, torch, piece } = (() => {
       const scene = setup();
-      const piece = scene.store.getState().addToken({ x: 0, y: 0, imagePath: 'art/x.png' });
+      const piece = scene.store.getState().addTokens([{ x: 0, y: 0, imagePath: 'art/x.png' }])[0]!;
       getHistoryStore(scene.store)!.getState().clear();
       scene.store.getState().moveToken(piece, 70, 0);
       return { ...scene, piece };
     })();
     const history = getHistoryStore(store)!;
     const at = (): [number | undefined, number | undefined] => [tokenX(store, piece), store.getState().objects.lights[torch]?.emission.bright];
-    const setBright = (value: number): void => store.getState().updateLight(torch, { emission: { ...store.getState().objects.lights[torch]!.emission, bright: value } });
+    const setBright = (value: number): void => store.getState().patchObject('lights', torch, { emission: { ...store.getState().objects.lights[torch]!.emission, bright: value } });
     const { result } = renderHook(() => useGestureTransactions(store));
     result.current.onSliderPointerDown({ currentTarget: { ownerDocument: document } } as never);
     setBright(10);

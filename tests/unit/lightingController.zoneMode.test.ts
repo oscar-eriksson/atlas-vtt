@@ -2,7 +2,8 @@
 // The harness first: it mocks what the controller imports.
 import { event, setup, type Setup } from './lightingControllerHarness';
 import { describe, expect, it, vi } from 'vitest';
-import { captureSceneFrame } from '../../src/app/pixi/sceneFrameCapture';
+import { lightingPicture } from '../../src/app/pixi/picture/viewPictureParts';
+import { scenePicture } from '../helpers/pictures';
 import { getHistoryStore } from '../../src/app/stores/history';
 
 describe('the lighting tool\'s zone mode', () => {
@@ -13,7 +14,7 @@ describe('the lighting tool\'s zone mode', () => {
     expect(shown()).toBe(false);
     store.getState().setActiveTool('wall');
     expect(shown()).toBe(true);
-    expect(captureSceneFrame({ gmViewLayers: [], markerLayers: [], lighting: controller }, { x: 0, y: 0, resolution: 0.5 }, shown)).toBe(false);
+    expect(scenePicture({ lighting: lightingPicture(controller) }, { x: 0, y: 0, resolution: 0.5 }, shown)).toBe(false);
     store.getState().setGMView(false);
     expect(shown()).toBe(false);
     store.getState().setGMView(true);
@@ -46,7 +47,7 @@ describe('the lighting tool\'s zone mode', () => {
     const { controller, store, eventBus } = setup();
     store.getState().setActiveTool('wall');
     eventBus.emit('wall-submode-changed', 'light-zone');
-    const id = store.getState().addLightZone({ polygon: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], ambient: 0 });
+    const id = store.getState().addObject('lightZones', { polygon: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], ambient: 0 });
     store.getState().openLightZonePopover(id);
     expect(controller.handleEscape()).toBe(true);
     expect(store.getState().lightZonePopover).toBeNull();
@@ -63,7 +64,7 @@ describe('closing the zone popover', () => {
     made.store.getState().setActiveTool('wall');
     made.eventBus.emit('wall-submode-changed', 'light-zone');
     getHistoryStore(made.store)!.getState().clear();
-    const zone = made.store.getState().addLightZone({ polygon: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], ambient: 0 });
+    const zone = made.store.getState().addObject('lightZones', { polygon: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], ambient: 0 });
     made.store.getState().openLightZonePopover(zone);
     return { ...made, zone };
   }

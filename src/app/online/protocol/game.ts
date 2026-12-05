@@ -2,13 +2,16 @@ import { isCount, parseAsset, parseAssetProgress, parseVideoAsset, type AssetPro
 import { isBookType, isPlayerBookType, parseBookCover, parseBookParts, parseBookMessage, parseBookTokenMessage, parsePlayerBookMessage, type BookMessage, type BookTokenMessage, type PlayerBookCover, type PlayerBookMessage, type PlayerBookParts } from './book.ts';
 import { parseSignFound, type PlayerSignFound } from './bookLevels.ts';
 import { parseBookRestMessage, type BookRestMessage } from './bookRest.ts';
+import { parseBump, parseDoorAnswer, parseDoorAsk, type DoorAnswer, type PlayerBump, type PlayerDoorAsk } from './doors.ts';
 import { isDeltaOf, parseDelta, parseSeq, type DeltaMessage, type DeltaOf } from './delta.ts';
 import { parseFloor, type SharedFloor } from './floor.ts';
-import type { SharedFog, SharedFogEdge } from './fog.ts';
+import { parseGmScreenWire, type SealedFrame, type SealOpen } from './gmScreenWire.ts';
+import type { SharedFog, SharedFogEdge, SharedFogLook } from './fog.ts';
 import { parseImageMessage, type ImageMessage } from './image.ts';
 import type { SharedInitiative } from './initiative.ts';
 import type { SharedLightingScene, SharedSight } from './lighting.ts';
 import type { SharedLiquid } from './liquids.ts';
+import type { SharedWeather } from './weather.ts';
 import type { LiveMessage } from './live.ts';
 import type { LogMessage, PlayerLogMessage } from './log.ts';
 import { isPlayerLogType, parseLogMessage, parsePlayerLog } from './logParse.ts';
@@ -22,6 +25,7 @@ import { parseMarks, parsePlayerKept, parsePlayerMark, type MarksMessage, type P
 import { isRecord } from './shape.ts';
 import { MAX_SCENE_ID, parseDragCancel, parseMoveRefused, parsePlayerMove, parseSnapGrid, type MoveRefused, type PlayerDrag, type PlayerDragCancel, type PlayerMove, type SnapGrid } from './moves.ts';
 import { parseRules, type RulesMessage } from './rules.ts';
+import { parseTableMode, type TableModeMessage } from './tableMode.ts';
 import { isSceneId, parseSceneInput } from './sceneInput.ts';
 import { parsePlayerSoundState, parseSoundMessage, parseSoundPrepare, type PlayerSoundState, type SoundMessage, type SoundPrepare } from './sound.ts';
 import { MAX_TOKEN_SIZE, MAX_TOKENS, parseTokens, TOKEN_ID_PATTERN, type SharedToken } from './tokens.ts';
@@ -66,8 +70,9 @@ export type GmMessage =
    */
   | { readonly t: 'tokens'; readonly scene: string; readonly seq?: number; readonly tokens: readonly SharedToken[]; readonly cell: number; readonly snap: SnapGrid | null }
   /**
-   * Sent to one player: the ids of the tokens in scene `scene`'s list that are theirs, and by id the
-   * dice a roll for one of them is made with where they are not the scene's (`SharedRules.dice`: its
+   * Sent to one player: the ids of the tokens in scene `scene`'s list that are theirs, and of their
+   * combatants beside the map (`SharedCombatant.beside`; an older GM names none), and by id the dice a
+   * roll for one of them is made with where they are not the scene's (`SharedRules.dice`: its
    * character's template names a set of its own). Added later: an older GM names no dice.
    */
   | { readonly t: 'mine'; readonly scene: string; readonly tokens: readonly string[]; readonly dice?: Readonly<Record<string, SharedRollDice>> }
@@ -75,9 +80,10 @@ export type GmMessage =
   | AssetProgress
   /**
    * The committed fog of the scene `scene`; `seq` numbers it for the deltas that follow. `edge` is
-   * how the GM's fog edge looks; added later: without it the fog's edge is hard.
+   * how the GM's fog edge looks; added later: without it the fog's edge is hard. `look` is the picture
+   * the fog shows where it covers; added later: without it the fog is plain.
    */
-  | { readonly t: 'fog'; readonly scene: string; readonly seq?: number; readonly fog: SharedFog; readonly edge?: SharedFogEdge }
+  | { readonly t: 'fog'; readonly scene: string; readonly seq?: number; readonly fog: SharedFog; readonly edge?: SharedFogEdge; readonly look?: SharedFogLook }
   | ({ readonly t: 'lighting'; readonly scene: string } & SharedLightingScene)
   | ({ readonly t: 'sight'; readonly scene: string; readonly seq?: number } & SharedSight)
   /** The change from the last `tokens`, `sight` or `fog` message to the next. */
@@ -100,6 +106,8 @@ export type GmMessage =
   | { readonly t: 'part'; readonly id: string; readonly index: number; readonly count: number; readonly data: string }
   /** The water, lava and acid that move on the map of scene `scene`, in drawing order. Added later: an older page shows the still map. */
   | { readonly t: 'liquids'; readonly scene: string; readonly liquids: readonly SharedLiquid[] }
+  /** The weather over scene `scene`, null for none. Added later: an older page shows none. */
+  | { readonly t: 'weather'; readonly scene: string; readonly weather: SharedWeather | null }
   /** The grid as the players' picture draws it in scene `scene`; null when it shows none. */
   | { readonly t: 'grid'; readonly scene: string; readonly grid: SharedGrid | null }
   /** The badges of the doors the players see now (a lit scene only). */
@@ -122,8 +130,12 @@ export type GmMessage =
   /** The widgets players see, as Atlas's player window shows them; null while it shows none. */
   | { readonly t: 'widgets'; readonly scene: string; readonly bar: SharedWidgetBar | null }
   | MoveRefused
+  /** The GM's answer to a player's ask to open a door. Added later. */
+  | DoorAnswer
   /** What the player's own tools (measure, laser) work by in scene `scene`. */
   | RulesMessage
+  /** How the table plays, and whether the GM hid the map or paused play. It belongs to the table, not to a scene. */
+  | TableModeMessage
   | RollMessage
   | RollRefused
   | MarksMessage
@@ -134,7 +146,10 @@ export type GmMessage =
   | SoundMessage
   | SoundPrepare
   /** A player's own pages besides the table: character, items, notes, pins. It belongs to the table, not to a scene. */
-  | BookMessage;
+  | BookMessage
+  /** The opening of a GM screen's channel to one of the GM's devices, and its sealed frames: never sent to a table's players. */
+  | SealOpen
+  | SealedFrame;
 
 /** A player whose `tokens`, `sight` or `fog` messages no longer follow on (a delta it cannot apply) asks for the whole message. */
 export interface PlayerResync {
@@ -143,7 +158,7 @@ export interface PlayerResync {
   readonly of: DeltaOf;
 }
 
-export type PlayerMessage = PlayerResync | PlayerMove | PlayerDrag | PlayerDragCancel | PlayerRoll | PlayerLaser | PlayerMeasure | PlayerMeasureKeep | PlayerMeasureDrop | PlayerCursor | PlayerLogMessage | PlayerBookMessage | PlayerBookParts | PlayerBookCover | BookTokenMessage | BookRestMessage | PlayerPinFound | PlayerSignFound | PlayerSoundState | PlayerDrawMessage;
+export type PlayerMessage = PlayerResync | PlayerMove | PlayerDrag | PlayerDragCancel | PlayerRoll | PlayerLaser | PlayerMeasure | PlayerMeasureKeep | PlayerMeasureDrop | PlayerCursor | PlayerLogMessage | PlayerBookMessage | PlayerBookParts | PlayerBookCover | BookTokenMessage | BookRestMessage | PlayerPinFound | PlayerSignFound | PlayerSoundState | PlayerDrawMessage | PlayerDoorAsk | PlayerBump;
 
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
@@ -210,8 +225,12 @@ export function parseGmMessage(value: unknown): GmMessage | null {
       return { t: 'part', id: value.id, index: value.index, count: value.count, data: value.data };
     case 'move-refused':
       return parseMoveRefused(value);
+    case 'door-answer':
+      return parseDoorAnswer(value);
     case 'rules':
       return parseRules(value);
+    case 'table-mode':
+      return parseTableMode(value);
     case 'roll':
       return parseRoll(value);
     case 'roll-refused':
@@ -236,6 +255,9 @@ export function parseGmMessage(value: unknown): GmMessage | null {
       return parseSoundMessage(value);
     case 'sound-prepare':
       return parseSoundPrepare(value);
+    case 'seal-open':
+    case 'sealed':
+      return parseGmScreenWire(value);
     default:
       if (isBookType(value.t)) return parseBookMessage(value);
       return isSceneId(value.scene) ? parseSceneInput(value, value.scene) : null;
@@ -247,6 +269,8 @@ export function parsePlayerMessage(value: unknown): PlayerMessage | null {
   if (!isRecord(value)) return null;
   if (value.t === 'move' || value.t === 'drag') return parsePlayerMove(value, value.t);
   if (value.t === 'drag-cancel') return parseDragCancel(value);
+  if (value.t === 'door-ask') return parseDoorAsk(value);
+  if (value.t === 'bump') return parseBump(value);
   if (value.t === 'pin-found') return parsePinFound(value, isSceneId);
   if (value.t === 'sign-found') return parseSignFound(value);
   if (value.t === 'roll') return parsePlayerRoll(value);

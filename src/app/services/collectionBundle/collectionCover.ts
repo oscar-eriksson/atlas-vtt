@@ -4,7 +4,7 @@ import { sceneBackground } from '../sceneBackground';
 import { readVaultBinary } from '../../utils/hiddenVaultFiles';
 import { optimizeImage } from '../../imageProcessing/imageProcessing';
 import { baseName } from '../../utils/pathUtils';
-import { sceneThumbnailPath } from './collectionReferences';
+import { sceneThumbnailPath } from '../assetBelongings';
 import { derivedImageExtension } from '../assetImageFiles';
 import type { DerivedFormat } from '../../imageProcessing/imageEncoder';
 import { asNamedWebp } from './webpNamedFiles';
@@ -93,6 +93,11 @@ export async function coverCandidates(app: App, assets: readonly Asset[]): Promi
 export async function renderCover(image: Blob): Promise<ArrayBuffer> {
   const { image: cover } = await optimizeImage(image, { maxWidth: COVER_MAX_SIZE, maxHeight: COVER_MAX_SIZE, quality: 0.85 }, { webpOnly: true });
   return cover.arrayBuffer();
+}
+
+/** Whether a cover can be made of `image`: what packing does with it succeeds. */
+export function makesCover(image: Blob): Promise<boolean> {
+  return renderCover(image).then(() => true, () => false);
 }
 
 /** The cover file an export of `collection` carries for `choice`, or null for none. */

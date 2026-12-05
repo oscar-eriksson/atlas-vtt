@@ -1,31 +1,48 @@
 import { t } from '../i18n';
+import type { LocalLevels } from '../sound/engine/mixerGraph';
 import { listOutputDevices, type OutputDeviceChoice } from '../sound/engine/outputDevice';
 import type { SettingsService } from '../services/SettingsService';
 import { CHANNEL_DB_RANGE, MAX_CROSSFADE_SECONDS, MAX_FADE_SECONDS } from '../services/soundSettings';
 import type { SoundDirector } from '../soundDirector/SoundDirector';
+import { MUSIC_COLLECTIONS, type MusicCollection } from '../soundLibrary/musicPackCatalogue';
 import { addSettingButton } from '../ui/atlasButton';
 import { showNotice } from '../ui/notice';
 import type { AtlasSettingRow, AtlasSettingSection } from './settingSections';
 
-const VINDSVEPT_URL = 'https://vindsvept.se';
-/**
- * The credit a video using the music must carry in its description, in the composer's own wording; his
- * channel's system claims videos whose description lacks it. Pasted content, so never translated.
- */
-const VIDEO_CREDIT = 'Music by Vindsvept – released under CC-BY 4.0. www.youtube.com/Vindsvept';
-
 const DEFAULT_OUTPUT = 'default';
 
-function levelRow(settings: SettingsService, director: SoundDirector, name: string, key: 'musicDb' | 'ambienceDb' | 'masterDb'): AtlasSettingRow {
+/**
+ * One of this device's levels. The Sound page's Master fader and a Stream Deck move the same level, so the slider
+ * follows the director while it shows. Obsidian's `setValue` reports itself as a change, which must not be written back.
+ */
+function levelRow(director: SoundDirector, name: string, key: keyof LocalLevels): AtlasSettingRow {
   return {
     name,
     desc: t('audio.settings.levelHint'),
     aliases: ['sound', 'music', 'ambience', 'volume', 'level'],
     render: (setting) => {
-      setting.addSlider((slider) => slider
-        .setLimits(CHANNEL_DB_RANGE.min, CHANNEL_DB_RANGE.max, 1)
-        .setValue(settings.getSoundSettings()[key])
-        .onChange((value) => director.setChannelLevels({ [key]: value }, true)));
+      let shown = director.snapshot().levels[key];
+      let following = false;
+      let follow = (): void => undefined;
+      setting.addSlider((slider) => {
+        slider
+          .setLimits(CHANNEL_DB_RANGE.min, CHANNEL_DB_RANGE.max, 1)
+          .setValue(shown)
+          .onChange((value) => {
+            if (following) return;
+            shown = value;
+            director.setChannelLevels({ [key]: value }, true);
+          });
+        follow = () => {
+          const db = director.snapshot().levels[key];
+          if (db === shown) return;
+          shown = db;
+          following = true;
+          slider.setValue(db);
+          following = false;
+        };
+      });
+      return director.subscribe(() => follow());
     },
   };
 }
@@ -84,6 +101,28 @@ function outputRow(director: SoundDirector): AtlasSettingRow {
   };
 }
 
+/** The credit a composer's music packs ask for, and the way to the composer's site. */
+function creditRow({ credit }: MusicCollection): AtlasSettingRow {
+  const site = new URL(credit.url).host.replace(/^www\./, '');
+  return {
+    name: t('audio.settings.musicCredit', { name: credit.name }),
+    desc: t('audio.settings.musicCreditHint', { name: credit.name }),
+    aliases: ['sound', 'music', 'credits', 'licence', 'license', credit.name.toLowerCase()],
+    render: (setting) => {
+      addSettingButton(setting, {
+        text: t('audio.settings.musicCreditCopy'),
+        onClick: () => {
+          navigator.clipboard.writeText(credit.videoCredit).then(
+            () => showNotice(t('audio.settings.musicCreditCopied')),
+            (error: unknown) => console.error('[Atlas] Could not copy the music credit', error),
+          );
+        },
+      });
+      addSettingButton(setting, { text: t('audio.settings.musicCreditOpen', { site }), onClick: () => { window.open(credit.url); } });
+    },
+  };
+}
+
 /** Levels, fades and following scenes. Shown only while sound is switched on. */
 export function soundSettingsSection(settings: SettingsService, director: SoundDirector): AtlasSettingSection {
   return {
@@ -94,7 +133,7 @@ export function soundSettingsSection(settings: SettingsService, director: SoundD
         desc: t('audio.settings.followHint'),
         aliases: ['sound', 'music', 'ambience', 'mood', 'scene', 'combat'],
         render: (setting) => {
-          setting.addToggle((toggle) => toggle.setValue(settings.getSoundSettings().followScenes).onChange((followScenes) => settings.setSoundSettings({ followScenes })));
+          setting.addToggle((toggle) => toggle.setValue(settings.get('sound').followScenes).onChange((followScenes) => settings.set('sound', { followScenes })));
         },
       },
       {
@@ -104,8 +143,8 @@ export function soundSettingsSection(settings: SettingsService, director: SoundD
         render: (setting) => {
           setting.addSlider((slider) => slider
             .setLimits(0, MAX_FADE_SECONDS, 1)
-            .setValue(settings.getSoundSettings().fadeSeconds)
-            .onChange((fadeSeconds) => settings.setSoundSettings({ fadeSeconds })));
+            .setValue(settings.get('sound').fadeSeconds)
+            .onChange((fadeSeconds) => settings.set('sound', { fadeSeconds })));
         },
       },
       {
@@ -115,31 +154,15 @@ export function soundSettingsSection(settings: SettingsService, director: SoundD
         render: (setting) => {
           setting.addSlider((slider) => slider
             .setLimits(0, MAX_CROSSFADE_SECONDS, 1)
-            .setValue(settings.getSoundSettings().crossfadeSeconds)
-            .onChange((crossfadeSeconds) => settings.setSoundSettings({ crossfadeSeconds })));
+            .setValue(settings.get('sound').crossfadeSeconds)
+            .onChange((crossfadeSeconds) => settings.set('sound', { crossfadeSeconds })));
         },
       },
-      levelRow(settings, director, t('audio.music'), 'musicDb'),
-      levelRow(settings, director, t('audio.ambience'), 'ambienceDb'),
-      levelRow(settings, director, t('audio.master'), 'masterDb'),
+      levelRow(director, t('audio.music'), 'musicDb'),
+      levelRow(director, t('audio.ambience'), 'ambienceDb'),
+      levelRow(director, t('audio.master'), 'masterDb'),
       outputRow(director),
-      {
-        name: t('audio.settings.musicCredit'),
-        desc: t('audio.settings.musicCreditHint'),
-        aliases: ['sound', 'music', 'credits', 'licence', 'license', 'vindsvept'],
-        render: (setting) => {
-          addSettingButton(setting, {
-            text: t('audio.settings.musicCreditCopy'),
-            onClick: () => {
-              navigator.clipboard.writeText(VIDEO_CREDIT).then(
-                () => showNotice(t('audio.settings.musicCreditCopied')),
-                (error: unknown) => console.error('[Atlas] Could not copy the music credit', error),
-              );
-            },
-          });
-          addSettingButton(setting, { text: t('audio.settings.musicCreditOpen'), onClick: () => { window.open(VINDSVEPT_URL); } });
-        },
-      },
+      ...MUSIC_COLLECTIONS.map(creditRow),
     ],
   };
 }

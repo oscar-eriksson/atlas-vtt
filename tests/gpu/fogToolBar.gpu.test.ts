@@ -133,7 +133,7 @@ describe('the fog tool\'s bars above the toolbar', () => {
     expect(button('Room').getAttribute('aria-disabled')).toBe('true');
     act(() => {
       for (const [x1, y1, x2, y2] of [[70, 70, 350, 70], [350, 70, 350, 350], [350, 350, 70, 350], [70, 350, 70, 70]] as const) {
-        store.getState().addWall({ type: 'solid', p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+        store.getState().addObject('walls', { type: 'solid', p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
       }
     });
     same();
@@ -190,7 +190,7 @@ describe('the fog tool\'s bars above the toolbar', () => {
       expect(action.getBoundingClientRect().right - across.right).toBeCloseTo(across.left - action.getBoundingClientRect().left, 1);
     }
     expect(document.querySelector(`${TOOLS} .atlas-dropdown-slider-row__value`)!.textContent).toBe('50%');
-    act(() => settings.setGmFogOpacity(0.8));
+    act(() => settings.set('gmFogOpacity', 0.8));
     expect(document.querySelector(`${TOOLS} .atlas-dropdown-slider-row__value`)!.textContent).toBe('80%');
   });
 

@@ -3,6 +3,7 @@ import { formatMessage, getLocale, resolveLocale, setLocale, setPlatformSource, 
 import { TRANSLATIONS } from '../../src/app/i18n/languages';
 import { en } from '../../src/app/i18n/locales/en';
 import type { Message, MessageKey, Translation } from '../../src/app/i18n/types';
+import { FORK_UNTRANSLATED_KEYS } from './forkUntranslatedKeys';
 
 /** Every `{name}` a message fills in, over all its plural forms. */
 function placeholders(message: Message): string[] {
@@ -118,6 +119,14 @@ describe('i18n', () => {
     for (const [language, translation] of Object.entries(TRANSLATIONS)) {
       const orphans = Object.keys(translation).filter((key) => !(key in en));
       expect(orphans, language).toEqual([]);
+    }
+  });
+
+  // The English fallback keeps a missing text readable at run time; it is no way to ship new UI in one language.
+  it('has every English text in every language', () => {
+    for (const [language, translation] of Object.entries(TRANSLATIONS)) {
+      const missing = Object.keys(en).filter((key) => !(key in translation) && !FORK_UNTRANSLATED_KEYS.has(key));
+      expect(missing, language).toEqual([]);
     }
   });
 

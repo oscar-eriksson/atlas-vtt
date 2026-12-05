@@ -11,7 +11,12 @@ import { createViewAtlasStore, type ViewAtlasStore } from '../../src/app/storeFa
 
 afterEach(() => { cleanup(); document.body.innerHTML = ''; vi.useRealTimers(); });
 
-const settings = (): SettingsService => new SettingsService({ vault: { adapter: { exists: async () => true, write: async () => {} } } } as never);
+/** A GM the welcome wizard has greeted already: the map's tours wait for it. */
+function settings(): SettingsService {
+  const service = new SettingsService({ vault: { adapter: { exists: async () => true, write: async () => {} } } } as never);
+  service.completeTutorial('welcome');
+  return service;
+}
 
 function loadedMap(): ViewAtlasStore {
   const { app } = createInMemoryApp();
@@ -59,6 +64,28 @@ describe('the map tour', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     act(() => { store.setState({ isHotkeyHelpOpen: false }); });
     expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('marks only the current step\'s target, so a bar that hides away from the pointer keeps it shown', () => {
+    const root = mapView();
+    const toolbar = root.createDiv({ cls: 'atlas-main-toolbar' });
+    const tabs = root.querySelector('.atlas-scene-tab-bar')!;
+    renderTours(loadedMap(), root, settings());
+    const card = screen.getByRole('dialog');
+    const marked = (): Element[] => [...root.querySelectorAll('[data-tour-target]')];
+
+    expect(marked()).toEqual([]);
+    fireEvent.keyDown(card, { key: 'ArrowRight' });
+    expect(marked()).toEqual([tabs]);
+    fireEvent.keyDown(card, { key: 'ArrowRight' });
+    expect(screen.getByText('Tools')).toBeTruthy();
+    expect(marked()).toEqual([toolbar]);
+    fireEvent.keyDown(card, { key: 'ArrowLeft' });
+    expect(marked()).toEqual([tabs]);
+    fireEvent.keyDown(card, { key: 'ArrowRight' });
+    fireEvent.keyDown(card, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(marked()).toEqual([]);
   });
 
   it('names the keys as the GM bound them', () => {

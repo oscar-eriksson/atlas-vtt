@@ -1,12 +1,13 @@
-import { bandDecodable } from '../../imageProcessing/band/bandDecoders';
 import { BandUnsupportedError, type BandDecoder } from '../../imageProcessing/band/bandTypes';
 import { BAND_FORMATS, BAND_MAX_PIXELS, DECODER_MAX_SIDE, decodable } from '../../imageProcessing/decodeLimits';
 import { imageHeader } from '../../imageProcessing/imageDimensions';
 import { BandBuild, bandBuildCost } from './band/bandBuild';
+import { sourceBandDecoder } from './band/sourceBandDecoder';
 import { DecodeBudget } from './decodeBudget';
 import { checkDecodable, DecodedLevels, decodeSource, decodedLevelsCost, decodedSizeCost, OpenError } from './decodedLevels';
 import { PyramidBuild, type BuildOutcome } from './pyramidBuilder';
 import { pyramidOf, type Pyramid } from './pyramid';
+import type { TesseraEncoder } from './tesseraEncoderPool';
 import type { TesseraGraphics } from './tesseraGraphics';
 import type { TesseraEvent } from './tesseraProtocol';
 import type { MapSource } from './tesseraServer';
@@ -45,6 +46,8 @@ export class NeedBytes extends Error {}
 export interface MapEntriesDeps {
   store: TesseraStore;
   graphics: TesseraGraphics;
+  /** Encodes the builds' tesserae; one by one with `graphics` where unset. */
+  encoder?: TesseraEncoder | undefined;
   emit: (event: TesseraEvent) => void;
   /** Resolves once pending requests had their turn. */
   yieldToRequests: () => Promise<void>;
@@ -52,8 +55,8 @@ export interface MapEntriesDeps {
   decodedBudget?: number | undefined;
   /** The most pixels of a source decoded whole; `MAX_SOURCE_PIXELS` when unset. A complete pyramid opens whatever its size. */
   maxSourcePixels?: number | undefined;
-  /** The decoder that reads a source the browser cannot decode in bands, or null; `bandDecodable` when unset. */
-  bandDecoderOf?: ((blob: Blob) => Promise<BandDecoder | null>) | undefined;
+  /** The decoder that reads a source in bands on a device that decodes at most the given pixels whole, or null; `sourceBandDecoder` when unset. */
+  bandDecoderOf?: ((blob: Blob, maxWholePixels?: number) => Promise<BandDecoder | null>) | undefined;
 }
 
 const PENDING_PYRAMID: Pyramid = pyramidOf(1, 1);
@@ -163,7 +166,7 @@ export class MapEntries {
     held.bitmap = null;
     const blob = new Blob([bytes]);
     if (!decoded) {
-      const banded = await (this.deps.bandDecoderOf ?? bandDecodable)(blob);
+      const banded = await (this.deps.bandDecoderOf ?? sourceBandDecoder)(blob, this.deps.maxSourcePixels);
       if (banded) return this.prepareBands(entry, bytes, banded);
       const header = await imageHeader(blob);
       if (header && !decodable(header) && BAND_FORMATS.has(header.format)) {
@@ -213,6 +216,7 @@ export class MapEntries {
     const build = new BandBuild(entry.hash, pyramid, source, decoder, {
       store: this.deps.store,
       graphics: this.deps.graphics,
+      encoder: this.deps.encoder,
       yieldToRequests: this.deps.yieldToRequests,
       emit: (event) => this.emitFor(entry, event),
     });
@@ -258,6 +262,7 @@ export class MapEntries {
     const build = new PyramidBuild(entry.hash, entry.pyramid, levels, {
       store: this.deps.store,
       graphics: this.deps.graphics,
+      encoder: this.deps.encoder,
       yieldToRequests: this.deps.yieldToRequests,
       emit: (event) => this.emitFor(entry, event),
     });

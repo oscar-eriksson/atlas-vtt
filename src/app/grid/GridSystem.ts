@@ -13,6 +13,7 @@ import { cssColorToHexNumber, getObsidianAccentColor } from '../pixi/utils/color
 import { squareCellCentre, squareLattice } from './squareLattice';
 import { CellNumberLabels, type CellNumberView, type WorldRect } from './cellNumberLabels';
 import { destroyTree } from '../pixi/utils/destroyTree';
+import { cameraBox } from '../pixi/utils/shownView';
 import { applyGridMark, createMarkBacking, type GridMarkColor, type UnlitGrid } from './gridLightingMark';
 import { GridMesh } from './shader/GridMesh';
 import type { GridShaderLook } from './shader/gridShader';
@@ -137,9 +138,8 @@ export class GridSystem implements UnlitGrid {
 
   /** What the viewport shows, in world units; null for a viewport that cannot say (a test's). */
   private visibleWorld(): WorldRect | null {
-    if (typeof this.viewport.getVisibleBounds !== 'function') return null;
-    const { x, y, width, height } = this.viewport.getVisibleBounds();
-    return width > 0 && height > 0 ? { x, y, width, height } : null;
+    const box = cameraBox(this.viewport);
+    return box && { x: box.minX, y: box.minY, width: box.maxX - box.minX, height: box.maxY - box.minY };
   }
 
   private createGrid(): void {
@@ -389,7 +389,6 @@ export class GridSystem implements UnlitGrid {
     this.cellNumberLabels?.setOpacity(opacity);
   }
 
-  /** Return current options */
   public getOptions(): Readonly<GridOptions> {
     return this.options;
   }
@@ -456,12 +455,10 @@ export class GridSystem implements UnlitGrid {
     return snapTokenCenter({ x, y }, tokenSize, type, size, (point) => this.snapToCellCenter(point.x, point.y));
   }
 
-  /** Get current grid size */
   public get gridSize(): number {
     return this.options.size;
   }
 
-  /** Set grid type */
   public setGridType(type: GridType): void {
     const oldType = this.options.type;
     this.updateOptions({ type });
@@ -505,7 +502,6 @@ export class GridSystem implements UnlitGrid {
     }
   }
 
-  /** Set grid scale */
   public setGridScale(scale: number): void {
     this.updateOptions({ scale });
   }
@@ -518,7 +514,6 @@ export class GridSystem implements UnlitGrid {
     }
   }
 
-  /** Set grid opacity */
   public setGridOpacity(opacity: number): void {
     this.updateOptions({ alpha: opacity });
   }

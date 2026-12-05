@@ -14,11 +14,11 @@ export function toggleTrueScale(settings: SettingsService, service: PlayerWindow
     showNotice(t('palette.noPlayerWindow'));
     return;
   }
-  const device = settings.getTableTvDevice();
+  const device = settings.get('tableTvDevice');
   if (!setupOf(device, key)) {
     showNotice(t('tableTv.trueScaleNeedsSetup'));
     return;
   }
-  settings.setTableTvDevice({ trueScale: !device.trueScale });
+  settings.set('tableTvDevice', { trueScale: !device.trueScale });
   showNotice(t(device.trueScale ? 'tableTv.trueScaleOff' : 'tableTv.trueScaleOn'));
 }

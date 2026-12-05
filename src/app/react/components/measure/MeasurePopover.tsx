@@ -18,7 +18,7 @@ import { MEASURE_COLOR_SWATCHES, measureColorOfSwatch, swatchOfMeasureColor } fr
 import { useFocusWhileOpen } from '../../../pixi/lighting/LightPopover';
 import { useMapPopoverPosition } from '../../../pixi/lighting/useLightPopoverPosition';
 import { MEASURE_HANDLE_RADIUS, measureHandlePoint } from '../../../pixi/measure/measureHandle';
-import { keptMeasure } from '../../../pixi/measure/measurePopoverGuard';
+import { keptMeasure } from '../../../measure/keptMeasures';
 import { mapMarkerScale } from '../../../pixi/utils/mapMarkerScale';
 import { mapMeasurementSettings } from '../../../services/mapMeasurementSettings';
 import { rulesLookup } from '../../../services/mapRules';
@@ -77,8 +77,8 @@ function MeasurePopover({ measureId }: { measureId: string }): React.ReactElemen
   useFocusWhileOpen(ref, present);
 
   if (!measure) return null;
-  const update = (changes: MeasureChanges): void => store.getState().updateMeasure(measure.id, changes);
-  const remove = (): void => store.getState().deleteMeasure(measure.id);
+  const update = (changes: MeasureChanges): void => store.getState().patchObject('measures', measure.id, changes);
+  const remove = (): void => store.getState().removeObjects([measure.id]);
   const area = measure.shape !== 'ruler';
 
   return (
@@ -144,7 +144,7 @@ function LineWidth({ measure }: { measure: KeptMeasure }): React.ReactElement {
     return settings.mode === 'abstract' ? rangeBandName(cells, []) : formatDistance(cells, settings);
   });
   const change = (next: number): void => {
-    store.getState().updateMeasure(measure.id, { width: next * size });
+    store.getState().patchObject('measures', measure.id, { width: next * size });
     store.getState().setMeasureTool({ lineWidth: next });
   };
   return (

@@ -56,7 +56,7 @@ export async function createScene(app: App, assetService: AssetService, draft: S
   const mapData = newSceneFile(
     assetService.getCollectionSettings(collection.id),
     background,
-    SettingsService.forApp(app)?.detectsGridOnNewScenes() ?? true,
+    SettingsService.forApp(app)?.get('detectGridOnNewScenes') ?? true,
     background ? await namedGridOfBackground(assetService, background) : null,
   );
   const scenePath = scenePathFor(collection.id, name);

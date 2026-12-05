@@ -8,6 +8,8 @@ import type { GlobalAssetManagerService } from '../services/GlobalAssetManagerSe
 import type { ImageDisplayService } from '../services/ImageDisplayService';
 import { openPlayerWindow, presentActiveTab } from '../services/PlayerWindowPresenter';
 import { PlayerWindowService } from '../services/PlayerWindowService';
+import { setTableCurtain } from '../services/tableControls';
+import { tableControlsStore } from '../stores/tableControlsStore';
 import { fullScreenAvailable, isPlayerWindowFullScreen, refreshPlayerWindowDisplay, setPlayerWindowFullScreen } from '../services/playerWindowDisplay';
 import { playerWindowStore } from '../stores/playerWindowStore';
 import { hasBestiaryFrontmatter } from '../services/statblockNoteSource';
@@ -15,29 +17,33 @@ import { TokenStatblockLinkService } from '../services/TokenStatblockLinkService
 import { cleanupMissingAssets } from './cleanupMissingAssets';
 import { registerStatblockEditorCommands } from '../statblocks/editor/create/statblockCommands';
 import { openTemplateGallery } from '../statblocks/editor/gallery/openTemplateGallery';
-import { experimentalFeatureOn } from '../experimental/experimentalFeatures';
 import { runInBackground } from '../utils/backgroundTask';
 import { showNotice } from '../ui/notice';
 import { isDesktopApp } from '../platform/desktopOnly';
 import { toggleTableMode } from '../tableMode/viewTableMode';
+import { takesExtension } from '../utils/assetFormats';
 
 export interface CommandDependencies {
   imageDisplay: ImageDisplayService;
   assetManager: GlobalAssetManagerService;
 }
 
-const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'webp'];
-
 function isImageFile(file: TFile): boolean {
-  return IMAGE_EXTENSIONS.includes(file.extension.toLowerCase());
+  return takesExtension('shown-image', file.extension);
 }
 
-/** Opens Atlas' start page in a new tab and brings it to the front. */
+/**
+ * Opens Atlas' start page in a new tab of the main window and brings it to the front. A new tab opens beside the active
+ * one, which may be in another window or a sidebar: the main window's last tab is made active first.
+ */
 export async function openDashboard(plugin: Plugin): Promise<void> {
   try {
-    const leaf = plugin.app.workspace.getLeaf(true);
+    const { workspace } = plugin.app;
+    const mainTab = workspace.getMostRecentLeaf(workspace.rootSplit);
+    if (mainTab) workspace.setActiveLeaf(mainTab, { focus: false });
+    const leaf = workspace.getLeaf(true);
     await leaf.setViewState({ type: DASHBOARD_VIEW_TYPE, state: {} });
-    plugin.app.workspace.setActiveLeaf(leaf);
+    workspace.setActiveLeaf(leaf);
   } catch (error) {
     console.error('[Atlas] Error opening dashboard:', error);
     showNotice(t('notice.dashboardOpenFailed'));
@@ -98,9 +104,9 @@ function registerPlayerViewCommands(plugin: Plugin, imageDisplay: ImageDisplaySe
     id: 'toggle-player-window-curtain',
     name: t('playerBar.toggleCurtain'),
     checkCallback: (checking) => {
-      const service = PlayerWindowService.getInstance();
-      if (!service?.isWindowOpen()) return false;
-      if (!checking) service.setCurtain(!service.isCurtained());
+      const { curtain, online } = tableControlsStore.getState();
+      if (!online && !PlayerWindowService.getInstance()?.isWindowOpen()) return false;
+      if (!checking) setTableCurtain(!curtain);
       return true;
     },
   });
@@ -261,11 +267,7 @@ function registerStatblockCommands(plugin: Plugin): void {
   plugin.addCommand({
     id: 'new-statblock-template',
     name: t('command.newStatblockTemplate'),
-    checkCallback: (checking) => {
-      if (!experimentalFeatureOn(app, 'statblockEditor')) return false;
-      if (!checking) runInBackground(openTemplateGallery(app), 'Opening the template gallery');
-      return true;
-    },
+    callback: () => runInBackground(openTemplateGallery(app), 'Opening the template gallery'),
   });
 }
 

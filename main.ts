@@ -1,5 +1,5 @@
 import './src/app/plugin/host/initializeHost';
-import { Plugin, type Component } from 'obsidian';
+import { normalizePath, Plugin, type Component } from 'obsidian';
 // Tailwind first, so the custom SCSS can override it.
 import './styles/index.css';
 import './styles/main.scss';
@@ -55,6 +55,10 @@ import { experimentalSettingsSection } from './src/app/settings/experimentalSett
 import { mapsSettingsSection } from './src/app/settings/mapsSettingsSection';
 import { mapImageCacheSettingsSection } from './src/app/settings/mapImageCacheSettingsSection';
 import { registerDiceLookSync } from './src/app/plugin/diceLookSync';
+import { registerLookSync } from './src/app/appearance/atlasLook';
+import { LookService } from './src/app/appearance/lookService';
+import { registerAtlasApi } from './src/app/api/atlasApi';
+import type { AtlasApi } from './src/app/api/apiTypes';
 import { registerAccentColorSync } from './src/app/plugin/accentColorSync';
 import { applyDiceBudgets, registerDiceStageRelease } from './src/app/plugin/diceStageRelease';
 import { registerForegroundWork } from './src/app/plugin/foregroundWork';
@@ -67,7 +71,8 @@ import { EXTENSION_ATLASMAP } from './src/app/utils/sceneFiles';
 import { registerColorSwatchIcons } from './src/app/plugin/colorSwatchIcons';
 import { HeaderAutocompleteSuggest } from './src/app/plugin/HeaderAutocompleteSuggest';
 import { registerAtlasLinks } from './src/app/links/registerAtlasLinks';
-import { openDashboard, registerCommands } from './src/app/plugin/registerCommands';
+import { registerCommands } from './src/app/plugin/registerCommands';
+import { startFirstRun } from './src/app/plugin/firstRun';
 import { registerArmarium } from './src/app/plugin/armarium';
 import { CampaignFiles } from './src/app/campaigns/CampaignFiles';
 import { CampaignBooks } from './src/app/campaigns/players/CampaignBooks';
@@ -98,6 +103,7 @@ import { registerReturnToAtlasOnClose } from './src/app/plugin/returnToAtlasOnCl
 import { runStartupMigration } from './src/app/plugin/startupMigration';
 import { migrateLegacySnapshots } from './src/app/snapshots/legacySnapshotMigration';
 import { migrateSettingsToPluginData } from './src/app/plugin/settingsMigration';
+import { pluginDataStore } from './src/app/plugin/pluginDataStore';
 import { SystemPresetFiles } from './src/app/services/systemPresets/SystemPresetFiles';
 import { DiceSetFiles } from './src/app/services/diceSets/DiceSetFiles';
 import { registerChromeVisibility } from './src/app/plugin/chromeVisibility';
@@ -105,11 +111,13 @@ import { registerObsidianSyncNotice } from './src/app/plugin/obsidianSyncNotice'
 import { registerVaultSync } from './src/app/plugin/vaultSync';
 import { ChangelogService } from './src/app/changelog/ChangelogService';
 import { registerUpdateWatch } from './src/app/updates/registerUpdateWatch';
+import { warnOfPartUpdate } from './src/app/updates/updateNotice';
 import { AtlasErrorLog } from './src/app/support/errorLog';
 import { IssueReporter } from './src/app/support/IssueReporter';
 import { TabletDiagnosticsModal } from './src/app/support/tablet/TabletDiagnosticsModal';
 import { runInBackground } from './src/app/utils/backgroundTask';
 import { TesseraDecoderClient } from './src/app/pixi/mosaicCanvas/TesseraDecoderClient';
+import { ScenePrebuildClient } from './src/app/pixi/lighting/prebuild/ScenePrebuildClient';
 import { MapProcessing } from './src/app/pixi/mosaicCanvas/mapProcessing';
 import { registerMapProcessingStatus } from './src/app/plugin/mapProcessingStatus';
 import { DungeonWorkerClient } from './src/app/dungeons/worker/DungeonWorkerClient';
@@ -126,6 +134,10 @@ import { registerLastInput } from './src/app/platform/lastInput';
 import { registerKeyboardViewport } from './src/app/platform/keyboardViewport';
 import { registerAudioUnlock } from './src/app/plugin/audioUnlock';
 import { registerUnsupportedDevice } from './src/app/plugin/unsupportedDevice';
+// Atlas' Mediaeval and Sci-fi looks (scoped to `body.atlas-look`) after every other stylesheet: CSS lands in
+// styles.css in import order, so where a look and a plugin rule are equally specific the look wins, as it did
+// when it was a theme loaded after the plugin's styles.
+import './styles/looks/atlas-looks.css';
 
 declare const __ATLAS_RELEASE_BUILD__: boolean;
 
@@ -139,6 +151,9 @@ export default class AtlasVTTPlugin extends Plugin {
   public globalAssetManager!: GlobalAssetManagerService;
   private imageDisplayService!: ImageDisplayService;
   private changelogService: ChangelogService | undefined;
+  private looks: LookService | undefined;
+  /** What other plugins may call (`src/app/api`), while Atlas runs. */
+  public api: AtlasApi | undefined;
 
   /** The scene presented to players on this device, whether or not the player window is open (read-only). */
   get presentedScene(): PresentedSceneSource {
@@ -218,14 +233,15 @@ export default class AtlasVTTPlugin extends Plugin {
     registerPlayerTokens(this, campaignPlayers, campaignsRead);
     // The vault's dice sets are vault files too; collections and templates pick from them.
     void DiceSetFiles.open(this.app).load().catch((error: unknown) => console.error('[Atlas] Reading the dice sets failed:', error));
+    const data = pluginDataStore(this, this.app.vault.adapter, normalizePath(`${this.manifest.dir ?? ''}/data.json`));
     // Settings carried over even when the data file migration failed, so they are not lost to the defaults.
     const settingsReady = storageReady.catch(() => undefined).then(async () => {
       await presetFiles.load();
-      await migrateSettingsToPluginData(this.app, this, presetFiles);
+      await migrateSettingsToPluginData(this.app, data, presetFiles);
     }).catch((error: unknown) => console.error('[Atlas] Carrying the settings over into the plugin data failed:', error));
     // Created before the views so every restored tab shares it; it reads the
     // plugin's data only once the migration has put the settings there.
-    this.settingsService = new SettingsService(this.app, settingsReady, this);
+    this.settingsService = new SettingsService(this.app, settingsReady, data);
     // Before the views too: every restored map view joins it, for its fights.
     const soundDirector = registerSoundDirector(this);
     registerDownloads(this);
@@ -267,6 +283,11 @@ export default class AtlasVTTPlugin extends Plugin {
     await this.settingsService.initialize();
     if (this.unloaded) return;
     registerDiceLookSync(this, this.settingsService);
+    const looks = LookService.forApp(this.app, this.settingsService);
+    this.looks = looks;
+    looks.reconcileAtStart();
+    registerLookSync(this, looks);
+    registerAtlasApi(this);
     this.registerStatblockPanels();
     const installed = await existingInstallation;
     if (this.unloaded) return;
@@ -323,9 +344,8 @@ export default class AtlasVTTPlugin extends Plugin {
       registerColorSwatchIcons();
       this.imageDisplayService.registerContextMenu();
       registerChromeVisibility(this);
-      this.changelogService?.showUpdates();
-      // A vault Atlas has never run in opens on the start page, whose tour takes it from there.
-      runInBackground(existingInstallation.then(async (existing) => { if (!existing && !this.unloaded) await openDashboard(this); }), 'Opening the start page');
+      warnOfPartUpdate(this.manifest.version);
+      runInBackground(existingInstallation.then((existing) => { if (!this.unloaded) startFirstRun(this, this.settingsService, existing, () => this.changelogService?.showUpdates()); }), 'Welcoming the GM');
       runInBackground(addStarterTokens(this.app, AssetService.getInstance(this.app), this.settingsService), 'Adding the starter tokens');
       runInBackground(this.carryOverTokenBars(), 'Carrying over the token bar settings');
       runInBackground(migrateLegacySnapshots(this.app, AssetService.getInstance(this.app)), 'Moving scene snapshots into their collections');
@@ -365,6 +385,9 @@ export default class AtlasVTTPlugin extends Plugin {
     if (this.unsupported) return;
     this.changelogService?.destroy();
     void this.settingsService?.saveSettingsNow();
+    // Disabling Atlas gives the GM their theme back; a reload or an update keeps the look.
+    this.looks?.restoreOnDisable(this.manifest.id);
+    LookService.release(this.app);
     SystemPresetFiles.release(this.app);
     PlayedRules.release(this.app);
     CampaignBooks.release(this.app);
@@ -392,6 +415,7 @@ export default class AtlasVTTPlugin extends Plugin {
     TemplateLibrary.release(this.app);
     MapProcessing.release(this.app);
     TesseraDecoderClient.release(this.app);
+    ScenePrebuildClient.release(this.app);
     DungeonWorkerClient.release(this.app);
     MosaicCanvasService.release(this.app);
     disposeImageProcessing();

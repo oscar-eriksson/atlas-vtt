@@ -2,8 +2,9 @@ import { lightList } from '../../lighting/lightingObjects';
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
 import type { Viewport } from 'pixi-viewport';
 import { LIGHT_GLYPH_PATHS, type LightGlyph } from '../../lighting/lightGlyphs';
+import { lightMarkersShown } from '../../lighting/lightingTool';
 import { lightZoneList, withZones } from '../../lighting/lightZones';
-import type { ViewAtlasState, ViewAtlasStore } from '../../storeFactory';
+import type { ViewAtlasStore } from '../../storeFactory';
 import type { LightSource } from '../../types/lightingTypes';
 import { MOTION_NORMAL_MS, prefersReducedMotion } from '../../utils/motion';
 import { ambientAt } from '../../vision/lightLevels';
@@ -11,16 +12,21 @@ import { destroyTree } from '../utils/destroyTree';
 import { mapMarkerScale } from '../utils/mapMarkerScale';
 import { createGlyphTexture } from '../utils/pinIconTexture';
 import { ValueTransition } from '../utils/ValueTransition';
+import { viewportDocument } from '../utils/viewportDocument';
 import {
   LIGHT_MARKER_GLYPH_SIZE,
   LIGHT_MARKER_RADIUS,
   lightMarkerAt,
+  lightMarkerHitRadius,
   lightMarkerLook,
   lightMarkerTheme,
   type LightMarkerLook,
   type LightMarkerTheme,
 } from './lightMarker';
 import { levelObjects } from '../../levels/levelObjects';
+import { batched } from '../utils/batchedGraphics';
+import { MarkPoints } from '../viewCulling/MarkPoints';
+import { inRecordOrder } from '../../utils/recordOrder';
 
 /** Above the lighting layer (90), so the GM finds lights in the dark; below token UI (100). */
 export const LIGHT_MARKERS_Z_INDEX = 95;
@@ -30,13 +36,8 @@ const POINTER_LENGTH = 9;
 const POINTER_SPREAD = 0.45;
 
 const MOON_RADIUS = 5.5;
-
-type MarkerState = Pick<ViewAtlasState, 'lighting' | 'activeTool'>;
-
-/** Lit scenes show their lights' markers, and the lighting tool shows them in any scene. */
-export function lightMarkersShown({ lighting, activeTool }: MarkerState): boolean {
-  return lighting.enabled || activeTool === 'wall';
-}
+/** How far a marker reaches from its light in its own units, lifted, its pointer and ring included. */
+const MARKER_REACH = 2 * (LIGHT_MARKER_RADIUS + POINTER_LENGTH);
 
 interface Marker {
   view: Container;
@@ -101,6 +102,14 @@ export class LightMarkers {
   private hovered: string | null = null;
   private dragging: string | null = null;
   private selected: ReadonlySet<string> = new Set();
+  /** Where each light's marker stands: what the view's culler draws markers by. */
+  readonly marks = new MarkPoints({
+    cull: (id, culled) => {
+      const marker = this.markers.get(id);
+      if (marker) marker.view.renderable = !culled;
+    },
+    reach: (zoomOut) => MARKER_REACH * mapMarkerScale(this.viewport.scale.x / zoomOut),
+  });
   private readonly rescale = (): void => {
     for (const marker of this.markers.values()) this.applyScale(marker);
   };
@@ -127,7 +136,7 @@ export class LightMarkers {
       this.theme = theme;
       this.sync();
     });
-    this.themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    this.themeObserver.observe(viewportDocument(viewport).body, { attributes: true, attributeFilter: ['class'] });
     this.sync();
   }
 
@@ -159,7 +168,9 @@ export class LightMarkers {
   /** The light whose marker is at the world point, while the markers show. */
   hitTest(x: number, y: number): string | null {
     if (!this.view.visible) return null;
-    return lightMarkerAt(lightList(levelObjects(this.store.getState()).lights), { x, y }, this.viewport.scale.x);
+    const zoom = this.viewport.scale.x;
+    const near = inRecordOrder(levelObjects(this.store.getState()).lights, this.marks.near({ x, y }, lightMarkerHitRadius(zoom)));
+    return lightMarkerAt(near.flatMap((id) => this.markers.get(id)?.light ?? []), { x, y }, zoom);
   }
 
   private glyphTexture(kind: LightGlyph): Texture | null {
@@ -186,6 +197,7 @@ export class LightMarkers {
       marker.lift?.cancel();
       destroyTree(marker.view);
       this.markers.delete(id);
+      this.marks.delete(id);
     }
     for (const light of lights) {
       const look = lightMarkerLook(light, {
@@ -199,6 +211,7 @@ export class LightMarkers {
       if (!previous || previous.theme !== this.theme || !sameLook(previous.look, look)) this.draw(marker, look);
       this.lift(marker, look.lift);
       marker.view.position.set(light.x, light.y);
+      this.marks.set(light.id, light);
       marker.light = light;
       marker.look = look;
       marker.theme = this.theme;
@@ -207,7 +220,7 @@ export class LightMarkers {
 
   private create(light: LightSource, look: LightMarkerLook): Marker {
     const view = this.view.addChild(new Container());
-    const marker: Marker = { view, badge: view.addChild(new Graphics()), glyph: null, light, look, theme: this.theme, lift: null };
+    const marker: Marker = { view, badge: view.addChild(batched(new Graphics())), glyph: null, light, look, theme: this.theme, lift: null };
     this.markers.set(light.id, marker);
     this.applyScale(marker);
     return marker;
@@ -245,7 +258,7 @@ export class LightMarkers {
     marker.lift ??= new ValueTransition(1, MOTION_NORMAL_MS, () => {
       if (!marker.view.destroyed) this.applyScale(marker);
     });
-    if (prefersReducedMotion(document.body)) marker.lift.jumpTo(lift);
+    if (prefersReducedMotion(viewportDocument(this.viewport).body)) marker.lift.jumpTo(lift);
     else marker.lift.animateTo(lift);
   }
 
@@ -255,6 +268,7 @@ export class LightMarkers {
     this.viewport.off('zoomed', this.rescale);
     this.viewport.off('zoomed-end', this.rescale);
     for (const marker of this.markers.values()) marker.lift?.cancel();
+    this.marks.clear();
     this.markers.clear();
     destroyTree(this.view);
     for (const texture of this.textures.values()) {

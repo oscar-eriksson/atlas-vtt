@@ -12,6 +12,7 @@ import { useAtlasUI } from "../../../react/root/AtlasUIContext"
 import { useAtlasStore } from "../../../react/ViewStoreContext"
 import { mapMeasurementSettings } from "../../../services/mapMeasurementSettings"
 import { rulesLookup } from "../../../services/mapRules"
+import { barShown } from "../../../stores/viewSurfaces"
 import { DropdownMenu } from "../primitives/DropdownMenu"
 import { DropdownMenuItem } from "../primitives/DropdownMenuItem"
 import { DropdownSwatchGrid } from "../primitives/DropdownSwatchGrid"
@@ -35,7 +36,7 @@ interface MeasureToolBarProps {
  * there. Hidden while the toolbar is arranged.
  */
 export function MeasureToolBar({ playerView }: MeasureToolBarProps): React.ReactElement {
-  const shown = useAtlasStore((state) => state.activeTool === 'measure' && state.heldRulerFrom === undefined && !state.isToolbarEditing && !state.isMapLoading)
+  const shown = useAtlasStore((state) => barShown(state, 'measure'))
   return <ToolOptionsBars shown={shown}><MeasureBars playerView={playerView} /></ToolOptionsBars>
 }
 

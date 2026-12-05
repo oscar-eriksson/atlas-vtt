@@ -1,17 +1,17 @@
 import type { SensedMark } from '../protocol/index.ts';
 import type { FogCoverage } from '../../fog/fogCoverage';
 import type { GridOptions } from '../../grid/GridSystem';
-import { playerDoorSight, playerPointSight } from '../../pixi/lighting/playerLightingLayers';
-import type { SceneLightingView } from '../../pixi/lighting/sceneLightingView';
 import { PlayedRules } from '../../campaigns/playedRules';
-import type { CollectionLookup, RulesLookup } from '../../gameSystems/mapRules';
+import { systemPresetsOf } from '../../services/mapCollectionRules';
+import type { SystemPreset } from '../../types/systemPresetTypes';
+import type { RulesLookup } from '../../gameSystems/mapRules';
 import type { TokenEntity } from '../../types';
 import type { Point } from '../../types/visionTypes';
 import type { WallSegment } from '../../types/wallTypes';
-import type { TokenPerception } from '../../vision/tokenPerception';
 import { MapController } from '../../MapController';
-import { field } from './atlasLighting.ts';
-import { call, type SceneState } from './atlasView.ts';
+import type { SceneState } from './atlasView.ts';
+import type { DrawnToken, MapCanvas, MapServices, MapView } from './mapView.ts';
+import type { PictureBasis } from './eyesSight.ts';
 import { roundPlace } from './scenePicture.ts';
 
 /** Atlas's default token diameter, which the players' outlines take for a sprite that names none. */
@@ -26,7 +26,10 @@ export interface MapLayerSource {
    * scene's lighting cannot be read or its sight is not yet the scene's.
    */
   doorsSeen(walls: Readonly<Record<string, WallSegment>>, fog: FogCoverage | null): ReadonlySet<string> | null;
-  /** Which of `points` the players' picture of a lit scene shows now (the doors' rule, with the committed fog); null as for the doors. */
+  /**
+   * Which of `points` the players' picture shows the map at now: a lit scene's sight by the doors' rule, an unlit
+   * scene wherever committed fog does not cover them (fog that cannot be read covers all); null as for the doors.
+   */
   pointsSeen(points: readonly Point[], fog: FogCoverage | null): boolean[] | null;
   /**
    * What the players' sight is worked out from now (its sight, its ambient light, its lights'
@@ -38,94 +41,77 @@ export interface MapLayerSource {
   sensed(tokens: Readonly<Record<string, TokenEntity>>): SensedMark[] | null;
   /** Where the map's rules are looked up (Atlas's asset service and the played campaign), or null. */
   rules(): RulesLookup | null;
+  /** The game system presets the map's rules may name (`systemPresetsOf`): the built-in ones, and the user's. */
+  presets(): readonly SystemPreset[];
 }
 
-const isFunction = (value: unknown): value is (...args: never[]) => unknown => typeof value === 'function';
-
-/** The lighting controller of a renderer (the GM's view): its view of the scene and the players' sight. */
-function controllerOf(renderer: unknown): { view: SceneLightingView; playerSight: () => TokenPerception | undefined } | null {
-  const controller = field(renderer, 'lighting');
-  const view = field(controller, 'renderer');
-  const playerSight = field(controller, 'playerSight');
-  if (!isFunction(playerSight) || !isFunction(field(view, 'currentSight')) || !isFunction(field(view, 'sightIsCurrent'))) return null;
-  const lighting = view as SceneLightingView;
-  if (!lighting.isEnabled() || !lighting.sightIsCurrent()) return null;
-  return { view: lighting, playerSight: () => (playerSight as () => TokenPerception | undefined).call(controller) };
-}
+/** What the map layers read of a map view: where its map's rules are looked up. */
+type RulesView = Pick<MapView, 'app'> & { readonly serviceManager: Pick<MapServices, 'getAssetService'> };
 
 /** A sprite's place and diameter as the token renderer holds it. */
-function spritePlace(sprite: unknown): SensedMark | null {
-  const x = field(sprite, 'x');
-  const y = field(sprite, 'y');
-  const size = field(sprite, 'tokenSize');
-  if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null;
-  return { x: roundPlace(x), y: roundPlace(y), size: typeof size === 'number' && size > 0 && Number.isFinite(size) ? size : DEFAULT_TOKEN_SIZE };
+function spritePlace(sprite: DrawnToken | null | undefined): SensedMark | null {
+  if (sprite === undefined || sprite === null) return null;
+  const { x, y, tokenSize: size } = sprite;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { x: roundPlace(x), y: roundPlace(y), size: size > 0 && Number.isFinite(size) ? size : DEFAULT_TOKEN_SIZE };
+}
+
+/** The sprite of a token, or none for one the token renderer does not draw. */
+const spriteOf = (sprites: Readonly<Record<string, DrawnToken | null>>, tokenId: string): DrawnToken | null | undefined => (Object.hasOwn(sprites, tokenId) ? sprites[tokenId] : undefined);
+
+/**
+ * The map layers' source of an Atlas tab's canvas and view, read anew at each call: the canvas's grid, what its players'
+ * frame shows (`MapCanvas.playersPerception`: doors, places and the tokens players only sense, outlined where their
+ * sprites stand), and the view's rules.
+ */
+export function mapLayerSourceOf(canvas: MapCanvas, view: RulesView): MapLayerSource {
+  return {
+    grid: () => canvas.getGridOptions(),
+    doorsSeen: (walls, fog) => canvas.playersPerception().doors(canvas.sightSource(), walls, fog),
+    pointsSeen: (points, fog) => canvas.playersPerception().places(canvas.sightSource(), points, fog),
+    sightParts: () => canvas.playersPerception().sightParts(canvas.sightSource()),
+    sensed: (tokens) => {
+      const sensed = canvas.playersPerception().sensed(canvas.sightSource(), tokens);
+      const sprites = canvas.getTokenRenderer()?.getTokenSprites() ?? {};
+      return sensed?.flatMap((id) => spritePlace(spriteOf(sprites, id)) ?? []) ?? null;
+    },
+    rules: () => rulesLookupOf(view),
+    presets: () => systemPresetsOf(view.app),
+  };
 }
 
 /**
- * The map layers' source of an Atlas tab's renderer and view, read anew at each call: the
- * renderer's grid, its lighting controller (`lighting`, private, duck-typed: lit scenes only)
- * and token renderer (`playerFramePerception`, `getTokenSprites`), and the view's
- * asset service (`serviceManager.getAssetService`).
+ * The canvas of the GM's view as the basis a player's own picture of the level it shows is cut from (`EyesSight`):
+ * the canvas as the source of the players' picture, with its sprites as the outlines' places. Null for a canvas
+ * without a token renderer.
  */
-export function mapLayerSourceOf(renderer: unknown, view: unknown): MapLayerSource {
-  return {
-    grid: () => (call(renderer, 'getGridOptions') as GridOptions | null | undefined) ?? null,
-    doorsSeen: (walls, fog) => {
-      const lighting = controllerOf(renderer);
-      return lighting === null ? null : playerDoorSight(lighting.view, { ...walls }, fog);
-    },
-    pointsSeen: (points, fog) => {
-      const lighting = controllerOf(renderer);
-      return lighting === null ? null : playerPointSight(lighting.view, points, fog);
-    },
-    sightParts: () => {
-      const lighting = controllerOf(renderer);
-      return lighting === null ? null : [lighting.view.currentSight(), lighting.view.ambientLight(), lighting.view.lightReaches()];
-    },
-    sensed: (tokens) => {
-      const lighting = controllerOf(renderer);
-      const tokenRenderer = call(renderer, 'getTokenRenderer');
-      const framePerception = field(tokenRenderer, 'playerFramePerception');
-      const sprites = call(tokenRenderer, 'getTokenSprites');
-      if (lighting === null || !isFunction(framePerception) || typeof sprites !== 'object' || sprites === null) return null;
-      const perception = (framePerception as (sight?: TokenPerception) => TokenPerception | undefined).call(tokenRenderer, lighting.playerSight());
-      if (perception === undefined) return [];
-      return Object.entries(tokens).flatMap(([id, token]) => {
-        if (token.isHidden === true || perception(id) !== 'sensed') return [];
-        const place = spritePlace(field(sprites, id));
-        return place === null ? [] : [place];
-      });
-    },
-    rules: () => rulesLookupOf(view),
-  };
+export function pictureBasisOf(canvas: MapCanvas): PictureBasis | null {
+  const players = canvas.getTokenRenderer();
+  if (players === null) return null;
+  return { ...canvas.sightSource(), outline: (tokenId) => spritePlace(spriteOf(players.getTokenSprites(), tokenId)) };
 }
 
 /**
  * Where an Atlas view looks up a map's rules: its asset service for the map's collection and its
- * settings, and its app for the campaign being played; null when it has no asset service.
+ * settings, and its app for the campaign being played; null while it has no asset service.
  */
-export function rulesLookupOf(view: unknown): RulesLookup | null {
-  const assets = call(field(view, 'serviceManager'), 'getAssetService');
-  if (!isFunction(field(assets, 'getCollectionForMap')) || !isFunction(field(assets, 'getCollectionSettings'))) return null;
-  const collections = assets as CollectionLookup;
-  const app = field(view, 'app');
+function rulesLookupOf(view: RulesView): RulesLookup | null {
+  const collections = view.serviceManager.getAssetService();
+  if (collections === null) return null;
   return {
     getCollectionForMap: (mapPath) => collections.getCollectionForMap(mapPath),
     getCollectionSettings: (collectionId) => collections.getCollectionSettings(collectionId),
-    playedSystem: () => (typeof app === 'object' && app !== null ? PlayedRules.forApp(app)?.played() ?? null : null),
+    playedSystem: () => PlayedRules.forApp(view.app)?.played() ?? null,
   };
 }
 
 /**
- * Whether the renderer's picture is of the level its view shows now: that level's map image has
- * loaded and its lighting's sight is the scene's (`sightIsCurrent`). After the GM switches levels both
- * take a moment; until then the players' picture of that level is worked out without the renderer.
+ * Whether the canvas's picture is of the level its view shows now: that level's map image has loaded and
+ * its lighting's sight is the scene's. After the GM switches levels both take a moment; until then the
+ * players' picture of that level is worked out without the canvas.
  */
-export function showsViewedLevel(renderer: unknown, state: SceneState): boolean {
-  const lighting = field(field(renderer, 'lighting'), 'renderer');
-  const current = field(lighting, 'sightIsCurrent');
-  if (typeof current === 'function' && (current as () => boolean).call(lighting) !== true) return false;
-  const mapImage = call(renderer, 'getMapImage');
-  return MapController.showsViewedLevel((mapImage ?? null) as Parameters<typeof MapController.showsViewedLevel>[0], state);
+export function showsViewedLevel(canvas: MapCanvas, state: SceneState): boolean {
+  const lighting = canvas.getLightingController();
+  if (lighting !== null && !lighting.renderer.sightIsCurrent()) return false;
+  return MapController.showsViewedLevel(canvas.getMapImage(), state);
 }
