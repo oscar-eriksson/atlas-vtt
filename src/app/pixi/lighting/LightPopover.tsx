@@ -4,7 +4,7 @@ import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import { Lightbulb, LightbulbOff, Trash2 } from 'lucide-react';
 import { unitLabelFor } from '../../grid/measurementFormat';
 import { handledByAnotherControl } from '../../keyboard/tooltipEscape';
-import { LIGHT_SCHEDULES, scheduleOf } from '../../lighting/lightActivity';
+import { LIGHT_SCHEDULES, scheduleOf, type ScheduleLevels } from '../../lighting/lightActivity';
 import { unitScaleOf } from '../../lighting/lightingUnits';
 import { maxLightRange } from '../../lighting/lightRanges';
 import { Button } from '../../packages/components/primitives/button';
@@ -99,7 +99,7 @@ function LightPopover({ lightId }: { lightId: string }): React.ReactElement | nu
         unitDistance={unitDistance}
         maxRange={maxRange}
         surface={!!light.area}
-        more={<ShinesRow light={light} onChange={(activeBelowAmbient) => store.getState().patchObject('lights', light.id, { activeBelowAmbient })} />}
+        more={<ShinesRow light={light} onChange={(levels) => store.getState().patchObject('lights', light.id, { activeBelowAmbient: levels.below, activeAboveAmbient: levels.above })} />}
         onBeamCommit={makeWay}
         direction={{ degrees: light.rotation ?? 0, onChange: (rotation) => store.getState().patchObject('lights', light.id, { rotation }) }}
         onSliderPointerDown={onSliderPointerDown}
@@ -121,7 +121,7 @@ function LightPopover({ lightId }: { lightId: string }): React.ReactElement | nu
 }
 
 /** When a placed light shines: always, or only from a time of day on, like a street lamp. */
-function ShinesRow({ light, onChange }: { light: LightSource; onChange: (level: number | undefined) => void }): React.ReactElement {
+function ShinesRow({ light, onChange }: { light: LightSource; onChange: (levels: ScheduleLevels) => void }): React.ReactElement {
   const id = useId();
   const current = scheduleOf(light);
   // A level that is no time of day is offered only while the light has it.
@@ -132,7 +132,7 @@ function ShinesRow({ light, onChange }: { light: LightSource; onChange: (level: 
       <Select value={current.value} options={options} labelledBy={id}
         onChange={(value) => {
           const stop = LIGHT_SCHEDULES.find((schedule) => schedule.value === value);
-          if (stop) onChange(stop.level);
+          if (stop) onChange(stop.levels);
         }} />
     </div>
   );

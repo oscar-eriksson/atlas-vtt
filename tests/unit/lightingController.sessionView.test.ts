@@ -301,7 +301,7 @@ describe('LightingController in session view', () => {
     handlers.open(door, 10, 20);
     const [entries, at] = openContextMenuGlobal.mock.calls.at(-1)! as [{ label: string; onClick: () => void }[], { x: number; y: number }];
     expect(at).toEqual({ x: 10, y: 20 });
-    expect(entries.map((entry) => entry.label)).toEqual(['Open door', 'Lock door']);
+    expect(entries.map((entry) => entry.label)).toEqual(['Open door', 'Lock door', 'Hide from players']);
     entries[1]!.onClick();
     expect(store.getState().objects.walls[door]).toMatchObject({ locked: true, closed: true });
     store.getState().setGMView(false);

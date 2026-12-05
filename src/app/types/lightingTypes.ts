@@ -115,6 +115,12 @@ export interface LightSource extends OnLevels {
    */
   activeBelowAmbient?: number;
   /**
+   * The opposite: a placed light that shines only while the scene's ambient light (0–1) is at or
+   * above this level, like sunlight through a doorway. Unset, or 0, it always shines. Read with
+   * `daylightGate` and `isLightOn`.
+   */
+  activeAboveAmbient?: number;
+  /**
    * A light that glows from a whole surface, like lava: its corners in world pixels, at least
    * three. Inside it everything is bright, and `bright` and `dim` are counted from its outline; `x`
    * and `y` are its middle and the area moves with them. Such a light has no beam (`angle`) and no

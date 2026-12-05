@@ -21,7 +21,7 @@ describe('LightPopover: darkness and beams', () => {
     expect(shines().textContent).toBe('Always');
     expect(light().activeBelowAmbient).toBeUndefined();
     fireEvent.click(shines());
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Always', 'From dusk', 'At night']);
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Always', 'By day', 'From dusk', 'At night']);
     fireEvent.click(screen.getByRole('option', { name: 'From dusk' }));
     expect(light().activeBelowAmbient).toBe(0.5);
     expect(shines().textContent).toBe('From dusk');
@@ -37,13 +37,33 @@ describe('LightPopover: darkness and beams', () => {
     expect('activeBelowAmbient' in light()).toBe(false);
   });
 
+  it('lets a placed light shine by day only, and always again, in one undo step each', () => {
+    const { light, steps, undo } = renderPopover();
+    const shines = (): HTMLElement => screen.getByRole('combobox', { name: 'Shines' });
+    fireEvent.click(shines());
+    fireEvent.click(screen.getByRole('option', { name: 'By day' }));
+    expect(light().activeAboveAmbient).toBe(0.75);
+    expect('activeBelowAmbient' in light()).toBe(false);
+    expect(shines().textContent).toBe('By day');
+    expect(steps()).toBe(1);
+    fireEvent.click(shines());
+    fireEvent.click(screen.getByRole('option', { name: 'From dusk' }));
+    expect(light().activeBelowAmbient).toBe(0.5);
+    expect('activeAboveAmbient' in light()).toBe(false);
+    undo();
+    expect(light().activeAboveAmbient).toBe(0.75);
+    fireEvent.click(shines());
+    fireEvent.click(screen.getByRole('option', { name: 'Always' }));
+    expect('activeAboveAmbient' in light()).toBe(false);
+  });
+
   it('names a level that is no time of day, and offers it only while the light has it', () => {
     const { store, torch } = renderPopover();
     act(() => { store.getState().patchObject('lights', torch, { activeBelowAmbient: 0.3 }); });
     const shines = screen.getByRole('combobox', { name: 'Shines' });
     expect(shines.textContent).toBe('Below 30 % light');
     fireEvent.click(shines);
-    expect(screen.getAllByRole('option')).toHaveLength(4);
+    expect(screen.getAllByRole('option')).toHaveLength(5);
   });
 
   it('makes the light a source of magical darkness with the Darkness kind: one radius, and none of a light\'s controls', () => {

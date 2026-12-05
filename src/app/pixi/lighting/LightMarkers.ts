@@ -74,13 +74,28 @@ function drawMoon(g: Graphics, { ringColor, ringAlpha }: LightMarkerLook, backgr
   g.circle(at + 1.6, -at - 1.2, MOON_RADIUS - 2.2).fill({ color: background });
 }
 
+/** A light that shines by day: the same small disc on the badge's upper right edge with a sun in the light's colour. */
+function drawSun(g: Graphics, { ringColor, ringAlpha }: LightMarkerLook, background: number): void {
+  const at = LIGHT_MARKER_RADIUS * Math.SQRT1_2;
+  const colour = { color: ringColor, alpha: Math.max(ringAlpha, 0.6) };
+  g.circle(at, -at, MOON_RADIUS + 0.5).stroke({ width: 1, color: 0x000000, alpha: 0.35 });
+  g.circle(at, -at, MOON_RADIUS).fill({ color: background });
+  g.circle(at, -at, MOON_RADIUS * 0.42).fill(colour);
+  for (let ray = 0; ray < 8; ray++) {
+    const angle = (ray * Math.PI) / 4;
+    g.moveTo(at + Math.cos(angle) * MOON_RADIUS * 0.62, -at + Math.sin(angle) * MOON_RADIUS * 0.62)
+      .lineTo(at + Math.cos(angle) * MOON_RADIUS * 0.88, -at + Math.sin(angle) * MOON_RADIUS * 0.88)
+      .stroke({ width: 1, ...colour });
+  }
+}
+
 function sameTheme(a: LightMarkerTheme, b: LightMarkerTheme): boolean {
   return a.background === b.background && a.stroke === b.stroke && a.accent === b.accent;
 }
 
 function sameLook(a: LightMarkerLook, b: LightMarkerLook): boolean {
   return a.kind === b.kind && a.glyphTint === b.glyphTint && a.glyphAlpha === b.glyphAlpha
-    && a.ringColor === b.ringColor && a.ringAlpha === b.ringAlpha && a.accent === b.accent && a.direction === b.direction && a.moon === b.moon;
+    && a.ringColor === b.ringColor && a.ringAlpha === b.ringAlpha && a.accent === b.accent && a.direction === b.direction && a.moon === b.moon && a.sun === b.sun;
 }
 
 /**
@@ -239,6 +254,7 @@ export class LightMarkers {
       g.circle(0, 0, LIGHT_MARKER_RADIUS + 3).stroke({ width: 2, color: look.accent });
     }
     if (look.moon) drawMoon(g, look, background);
+    if (look.sun) drawSun(g, look, background);
     const texture = this.glyphTexture(look.kind);
     if (!texture) return;
     if (!marker.glyph) {

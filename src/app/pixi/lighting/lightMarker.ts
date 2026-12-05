@@ -1,4 +1,4 @@
-import { ambientGate, sleeps } from '../../lighting/lightActivity';
+import { ambientGate, daylightGate, sleeps } from '../../lighting/lightActivity';
 import { beamOf } from '../../lighting/lightBeam';
 import { lightGlyphOf, type LightGlyph } from '../../lighting/lightGlyphs';
 import type { LightSource } from '../../types/lightingTypes';
@@ -53,6 +53,8 @@ export interface LightMarkerLook {
   direction: number | null;
   /** A light that follows the ambient light carries a small moon on its badge. */
   moon: boolean;
+  /** A light that shines by day carries a small sun in the same place. */
+  sun: boolean;
   /** Scale on top of the marker's size on screen. */
   lift: number;
 }
@@ -123,6 +125,7 @@ export function lightMarkerLook(light: LightSource, state: LightMarkerState, the
     accent: state.selected ? theme.accent : null,
     direction: beamOf(light)?.facing ?? null,
     moon: ambientGate(light) !== undefined,
+    sun: daylightGate(light) !== undefined,
     lift: state.dragging ? DRAG_LIFT : state.hovered ? HOVER_LIFT : 1,
   };
 }
