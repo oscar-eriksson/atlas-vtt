@@ -1,7 +1,7 @@
 import { readWall } from '../../lighting/lightingObjects';
 import { wallList } from '../../vision/wallList';
 import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
-import { DOOR_GLYPH_PATHS, type DoorGlyph } from '../../lighting/doorGlyphs';
+import { DOOR_GLYPH_PATHS, SECRET_GLYPH_PATHS, type DoorGlyph } from '../../lighting/doorGlyphs';
 import type { StoreApi } from 'zustand';
 import type { ViewState } from '../../types/viewState';
 import type { WallSegment } from '../../types/wallTypes';
@@ -9,7 +9,7 @@ import { doorMiddle } from '../../vision/doorSight';
 import { MOTION_SLOW_MS, prefersReducedMotion } from '../../utils/motion';
 import type { LayerVisibility } from '../playerSafeFrame';
 import { destroyTree } from '../utils/destroyTree';
-import { createGlyphTexture } from '../utils/pinIconTexture';
+import { createGlyphTexture, createLineGlyphTexture } from '../utils/pinIconTexture';
 import { ValueTransition } from '../utils/ValueTransition';
 import { levelObjects } from '../../levels/levelObjects';
 import { FINGER_TARGET_RADIUS, fingerReaches, ReachPick } from '../utils/pointerReach';
@@ -210,7 +210,7 @@ export class DoorIcons {
         drawLock(g, x, y, r, color);
         continue;
       }
-      const texture = this.glyphTexture(open ? 'open' : 'closed');
+      const texture = this.glyphTexture(secret ? 'secret' : open ? 'open' : 'closed');
       if (!texture) continue;
       let glyph = glyphs.get(wall.id);
       if (!glyph) {
@@ -219,6 +219,7 @@ export class DoorIcons {
       }
       withGlyph.add(wall.id);
       glyph.texture = texture;
+      glyph.anchor.y = secret ? 0.5 : GLYPH_ANCHOR_Y;
       glyph.position.set(x, y);
       glyph.setSize(r * GLYPH_SHARE);
       glyph.tint = color;
@@ -232,7 +233,9 @@ export class DoorIcons {
 
   /** The glyph in white, rasterised once and tinted per badge; null where no 2D canvas is available. */
   private glyphTexture(glyph: DoorGlyph): Texture | null {
-    if (!this.textures.has(glyph)) this.textures.set(glyph, createGlyphTexture(DOOR_GLYPH_PATHS[glyph], GLYPH_TEXTURE_SIZE));
+    if (!this.textures.has(glyph)) {
+      this.textures.set(glyph, glyph === 'secret' ? createLineGlyphTexture(SECRET_GLYPH_PATHS, GLYPH_TEXTURE_SIZE) : createGlyphTexture(DOOR_GLYPH_PATHS[glyph], GLYPH_TEXTURE_SIZE));
+    }
     return this.textures.get(glyph) ?? null;
   }
 

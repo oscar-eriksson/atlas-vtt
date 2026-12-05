@@ -12,6 +12,8 @@ export const wall = {
   'wall.closeDoor': 'Close door',
   'wall.lockDoor': 'Lock door',
   'wall.unlockDoor': 'Unlock door',
+  'wall.hideDoorFromPlayers': 'Hide from players',
+  'wall.showDoorToPlayers': 'Show to players',
   'wall.removeDoor': 'Remove door',
   'wall.addPoint': 'Add point',
   'wall.removePoint': 'Remove point',

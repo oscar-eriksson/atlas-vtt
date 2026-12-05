@@ -146,15 +146,28 @@ describe('a door\'s menu', () => {
 
   it('opens and closes the door and locks it; a locked door can only be unlocked', () => {
     const { store, door, wall } = setup();
-    expect(labels(store, door)).toEqual(['Open door', 'Lock door']);
+    expect(labels(store, door)).toEqual(['Open door', 'Lock door', 'Hide from players']);
     click(store, door, 'Open door');
     expect(wall().closed).toBe(false);
-    expect(labels(store, door)).toEqual(['Close door', 'Lock door']);
+    expect(labels(store, door)).toEqual(['Close door', 'Lock door', 'Hide from players']);
     click(store, door, 'Lock door');
     expect(wall()).toMatchObject({ closed: true, locked: true });
-    expect(labels(store, door)).toEqual(['Unlock door']);
+    expect(labels(store, door)).toEqual(['Unlock door', 'Hide from players']);
     click(store, door, 'Unlock door');
     expect('locked' in wall()).toBe(false);
+  });
+
+  it('hides a door from the players and shows it to them again, as one undo step each', () => {
+    const { store, door, wall, steps, undo } = setup();
+    const before = steps();
+    click(store, door, 'Hide from players');
+    expect(wall().type).toBe('secret-door');
+    expect(labels(store, door)).toEqual(['Open door', 'Lock door', 'Show to players']);
+    click(store, door, 'Show to players');
+    expect(wall().type).toBe('door');
+    expect(steps()).toBe(before + 2);
+    undo();
+    expect(wall().type).toBe('secret-door');
   });
 
   it('has nothing for a wall that is no door', () => {
@@ -181,6 +194,20 @@ describe('a door\'s badge', () => {
     expect(glyphs(badges)).toEqual([]);
     store.getState().setDoorLocked(door, false);
     expect(glyphs(badges).map((sprite) => sprite.texture)).toEqual([shut]);
+  });
+
+  it('shows an S, open or shut, on a door hidden from the players, and the door again once it is shown', () => {
+    const { store, door } = setup();
+    const badges = icons(store);
+    const [glyph] = glyphs(badges);
+    const shut = glyph!.texture;
+    store.getState().patchObject('walls', door, { type: 'secret-door' });
+    const letter = glyph!.texture;
+    expect(letter).not.toBe(shut);
+    store.getState().toggleDoor(door);
+    expect(glyph!.texture).toBe(letter);
+    store.getState().patchObject('walls', door, { type: 'door' });
+    expect(glyph!.texture).not.toBe(letter);
   });
 
   it('tells the players nothing but that there is a door: a locked one looks closed', () => {

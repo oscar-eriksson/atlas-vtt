@@ -39,4 +39,6 @@ export const FORK_UNTRANSLATED_KEYS: ReadonlySet<string> = new Set([
   'tableTv.trueScaleOn',
   'widgets.showRing',
   'widgets.showRingHint',
+  'wall.hideDoorFromPlayers',
+  'wall.showDoorToPlayers',
 ]);

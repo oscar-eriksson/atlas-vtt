@@ -36,15 +36,20 @@ export function showLightMenu(context: LightingMenuContext, lightId: string, scr
   openContextMenuGlobal(entries, { x: screenX, y: screenY });
 }
 
-/** What a door offers: to open or close it, and to lock it; a locked door only to unlock it. Nothing for a wall that is no door. */
+/** What a door offers: to open or close it, to lock it (a locked door only to unlock it) and to hide it from the players or show it to them. Nothing for a wall that is no door. */
 export function doorMenuEntries(store: ViewAtlasStore, wallId: string): ContextMenuEntry[] {
   const wall = readWall(levelObjects(store.getState()).walls[wallId]);
   if (!wall || (wall.type !== 'door' && wall.type !== 'secret-door')) return [];
-  if (wall.locked) return [{ type: 'item', label: t('wall.unlockDoor'), icon: 'lock-open', onClick: () => store.getState().setDoorLocked(wallId, false) }];
+  const hidden = wall.type === 'secret-door';
+  const visibility: ContextMenuEntry = hidden
+    ? { type: 'item', label: t('wall.showDoorToPlayers'), icon: 'eye', onClick: () => store.getState().patchObject('walls', wallId, { type: 'door' }) }
+    : { type: 'item', label: t('wall.hideDoorFromPlayers'), icon: 'eye-off', onClick: () => store.getState().patchObject('walls', wallId, { type: 'secret-door' }) };
+  if (wall.locked) return [{ type: 'item', label: t('wall.unlockDoor'), icon: 'lock-open', onClick: () => store.getState().setDoorLocked(wallId, false) }, visibility];
   const closed = wall.closed ?? true;
   return [
     { type: 'item', label: closed ? t('wall.openDoor') : t('wall.closeDoor'), icon: closed ? 'door-open' : 'door-closed', onClick: () => store.getState().toggleDoor(wallId) },
     { type: 'item', label: t('wall.lockDoor'), icon: 'lock', onClick: () => store.getState().setDoorLocked(wallId, true) },
+    visibility,
   ];
 }
 
