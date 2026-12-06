@@ -1,9 +1,9 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import { Trash2 } from 'lucide-react';
-import { MAX_ROOF_REACH } from '../../lighting/lightZones';
 import { DEFAULT_AMBIENT_COLOR } from '../../lighting/sceneLightingOptions';
 import { TIMES_OF_DAY, type TimeOfDay } from '../../lighting/timesOfDay';
+import { ToggleSwitch } from '../../packages/components/primitives/Toggle';
 import { Button } from '../../packages/components/primitives/button';
 import { useAnchoredPopoverVariants } from '../../packages/components/primitives/dialogMotion';
 import { SegmentedControl } from '../../packages/components/primitives/SegmentedControl';
@@ -45,6 +45,7 @@ function LightZonePopover({ zoneId }: { zoneId: string }): React.ReactElement | 
   const variants = useAnchoredPopoverVariants();
   useZonePopoverPosition(ref, zoneId);
 
+  const roofId = useId();
   const { onSliderPointerDown, beginPick, endPick } = useGestureTransactions(store);
 
   if (!zone) return null;
@@ -92,9 +93,10 @@ function LightZonePopover({ zoneId }: { zoneId: string }): React.ReactElement | 
         </div>
       </div>
       <div className="atlas-light-popover__section">
-        <SliderField label={t('light.zoneRoof')} value={zone.roof ?? 0} min={0} max={MAX_ROOF_REACH} step={1}
-          display={zone.roof ? t('light.zoneRoofCells', { count: zone.roof }) : t('light.zoneRoofOff')}
-          onPointerDown={onSliderPointerDown} onChange={(cells) => update({ roof: cells > 0 ? cells : undefined })} />
+        <div className="atlas-light-popover__flicker">
+          <span id={roofId}>{t('light.zoneRoof')}</span>
+          <ToggleSwitch value={zone.roof === true} labelledBy={roofId} onChange={() => update({ roof: zone.roof ? undefined : true })} />
+        </div>
       </div>
       <div className="atlas-light-popover__section atlas-light-popover__actions">
         <span />

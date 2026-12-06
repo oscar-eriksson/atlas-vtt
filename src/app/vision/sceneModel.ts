@@ -3,7 +3,7 @@ import { selectSight } from './selectSight';
 import type { MeasurementSettings } from '../grid/measurementFormat';
 import { sleeps } from '../lighting/lightActivity';
 import { lightZoneList, withZones } from '../lighting/lightZones';
-import { isRoof, roofDaylight, roofLights } from '../lighting/roofLights';
+import { isRoof, roofLights } from '../lighting/roofLights';
 import { REFLECTION, wallRadius, worldTexel } from '../lighting/lightingConstants';
 import { AREA_SAMPLE_SPACING, type AreaSampling } from './areaReach';
 import type { ReflectionSampling } from './reflectedLight';
@@ -138,7 +138,7 @@ export class SceneModelBuilder {
     const keptAnew = last && last.measures !== measures ? measureLights(keptLights(state, measurement()), tokens) : null;
     if (last && keptAnew && sameMeasureLights(keptAnew, last.kept)) last.measures = measures;
     if (last && !rested && sameReach && last.walls === walls && last.lights === lights && last.zones === zones && last.measures === measures && last.tokens === tokens && last.grid === grid && last.rules === rules && last.hasVision === hasVision) {
-      const roofChanged = lightZoneList(zones).some(isRoof) && roofDaylight(last.lighting.ambient) !== roofDaylight(lighting.ambient);
+      const roofChanged = lightZoneList(zones).some(isRoof) && last.lighting.ambient !== lighting.ambient;
       const same = !roofChanged && !sightOptionsChanged(last.lighting, lighting) && !awakeLightsChanged(lights, withZones(last.lighting, lightZoneList(zones)), withZones(lighting, lightZoneList(zones)));
       // The lighting is noted either way: the next update compares with it, not with an older one.
       last.lighting = lighting;

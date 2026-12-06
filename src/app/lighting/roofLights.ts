@@ -6,10 +6,14 @@ import { blocksNothing, concerns } from './segments';
 import type { UnitScale } from './lightingUnits';
 import { worldToGameUnits } from './lightingUnits';
 
+/** How far daylight reaches, in cells, through an opening one cell wide at full daylight; it grows with the square root of the width, up to `MAX_REACH`. */
+const CELLS_PER_ROOT_CELL = 8;
+/** What even the narrowest slit reaches at full daylight, in cells. */
+const MIN_REACH = 1;
+const MAX_REACH = 14;
+
 /** The scene's ambient light (0–1) from which daylight comes in through a roof's openings. */
-export const ROOF_DAYLIGHT_FROM = 0.3;
-/** What a roof reaches into the room, in cells, when the GM gives no number. */
-export const DEFAULT_ROOF_REACH = 6;
+export const ROOF_DAYLIGHT_FROM = 0.2;
 
 const DAYLIGHT = '#fff4d6';
 /** How far the probe across a roof's edge reaches to either side, in cells: a wall that close to the edge closes it. */
@@ -24,7 +28,7 @@ export function roofDaylight(ambient: number): boolean {
 }
 
 export function isRoof(zone: LightZone): boolean {
-  return typeof zone.roof === 'number' && zone.roof > 0;
+  return zone.roof === true;
 }
 
 function crosses(a: Point, b: Point, wall: WallSegment): boolean {
@@ -52,23 +56,22 @@ function inside(point: Point, polygon: readonly Point[]): boolean {
  */
 export function roofLights(zones: readonly LightZone[], walls: readonly WallSegment[], ambient: number, scale: UnitScale): ActiveLight[] {
   if (!roofDaylight(ambient) || !zones.some(isRoof)) return [];
-  if (last && last.zones === zones && last.walls === walls && last.cell === scale.cellSize && last.unit === scale.unitDistance) return last.lights;
-  const lights = tracedOpenings(zones, walls, scale);
-  last = { zones, walls, cell: scale.cellSize, unit: scale.unitDistance, lights };
+  if (last && last.zones === zones && last.walls === walls && last.ambient === ambient && last.cell === scale.cellSize && last.unit === scale.unitDistance) return last.lights;
+  const lights = tracedOpenings(zones, walls, ambient, scale);
+  last = { zones, walls, ambient, cell: scale.cellSize, unit: scale.unitDistance, lights };
   return lights;
 }
 
 // The same openings while the zones and walls stay: tracing them takes some thousand wall checks.
-let last: { zones: readonly LightZone[]; walls: readonly WallSegment[]; cell: number; unit: number; lights: ActiveLight[] } | null = null;
+let last: { zones: readonly LightZone[]; walls: readonly WallSegment[]; ambient: number; cell: number; unit: number; lights: ActiveLight[] } | null = null;
 
-function tracedOpenings(zones: readonly LightZone[], walls: readonly WallSegment[], scale: UnitScale): ActiveLight[] {
+function tracedOpenings(zones: readonly LightZone[], walls: readonly WallSegment[], ambient: number, scale: UnitScale): ActiveLight[] {
   const blocking = walls.filter((wall) => !blocksNothing(wall) && concerns(wall, 'light'));
   const lights: ActiveLight[] = [];
   const step = scale.cellSize * STEP_CELLS;
   const probe = scale.cellSize * PROBE_CELLS;
   for (const zone of zones) {
     if (!isRoof(zone)) continue;
-    const reach = worldToGameUnits(zone.roof! * scale.cellSize, scale);
     const { polygon } = zone;
     let index = 0;
     polygon.forEach((from, i) => {
@@ -88,7 +91,7 @@ function tracedOpenings(zones: readonly LightZone[], walls: readonly WallSegment
           const span = run[run.length - 1]! - first;
           for (let k = 0; k < count; k++) {
             const at = first + (span * (k + 0.5)) / count;
-            lights.push(daylight(`roof:${zone.id}:${index++}`, from.x + ux * at + nx * probe, from.y + uy * at + ny * probe, reach));
+            lights.push(daylight(`roof:${zone.id}:${index++}`, from.x + ux * at + nx * probe, from.y + uy * at + ny * probe, reachOf(run.length / count, ambient, scale), ambient));
           }
         }
         run = [];
@@ -107,6 +110,13 @@ function tracedOpenings(zones: readonly LightZone[], walls: readonly WallSegment
   return lights;
 }
 
-function daylight(key: string, x: number, y: number, reach: number): ActiveLight {
-  return { key, x, y, emission: { bright: reach * 0.4, dim: reach, color: DAYLIGHT, intensity: 1, animation: 'none' } };
+/** How far in game units the daylight through an opening of `steps` probe steps reaches: further the brighter the day and the wider the opening. */
+function reachOf(steps: number, ambient: number, scale: UnitScale): number {
+  const width = steps * STEP_CELLS;
+  const cells = Math.min(MAX_REACH, MIN_REACH + CELLS_PER_ROOT_CELL * Math.sqrt(width)) * ambient;
+  return worldToGameUnits(cells * scale.cellSize, scale);
+}
+
+function daylight(key: string, x: number, y: number, reach: number, ambient: number): ActiveLight {
+  return { key, x, y, emission: { bright: reach * 0.4, dim: reach, color: DAYLIGHT, intensity: ambient, animation: 'none' } };
 }

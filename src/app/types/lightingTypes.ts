@@ -150,11 +150,11 @@ export interface LightZone extends OnLevels {
   /** Tint of that light; unset is the scene's. */
   ambientColor?: string;
   /**
-   * A roof: how far in cells daylight reaches into the zone through the openings in its outline
-   * (a gap in a wall, an open door), while the scene's ambient light is up. Unset, or 0, no roof.
-   * Read with `isRoof` and `roofLights`.
+   * A roof: the zone is roofed over, and daylight comes in only through the openings in its
+   * outline (a gap in a wall, an arrow slit, an open door), more of it by day and through wider
+   * openings. Unset, no roof. Read with `isRoof` and `roofLights`.
    */
-  roof?: number;
+  roof?: true;
 }
 
 export type LightZoneInput = Omit<LightZone, 'id' | 'kind'>;
