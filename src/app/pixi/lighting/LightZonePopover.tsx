@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import { Trash2 } from 'lucide-react';
+import { MAX_ROOF_REACH } from '../../lighting/lightZones';
 import { DEFAULT_AMBIENT_COLOR } from '../../lighting/sceneLightingOptions';
 import { TIMES_OF_DAY, type TimeOfDay } from '../../lighting/timesOfDay';
 import { Button } from '../../packages/components/primitives/button';
@@ -89,6 +90,11 @@ function LightZonePopover({ zoneId }: { zoneId: string }): React.ReactElement | 
           <ZoneColour color={zone.ambientColor ?? DEFAULT_AMBIENT_COLOR} onChange={(ambientColor) => update({ ambientColor })}
             onPickStart={beginPick} onPickEnd={endPick} />
         </div>
+      </div>
+      <div className="atlas-light-popover__section">
+        <SliderField label={t('light.zoneRoof')} value={zone.roof ?? 0} min={0} max={MAX_ROOF_REACH} step={1}
+          display={zone.roof ? t('light.zoneRoofCells', { count: zone.roof }) : t('light.zoneRoofOff')}
+          onPointerDown={onSliderPointerDown} onChange={(cells) => update({ roof: cells > 0 ? cells : undefined })} />
       </div>
       <div className="atlas-light-popover__section atlas-light-popover__actions">
         <span />

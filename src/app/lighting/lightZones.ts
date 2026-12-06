@@ -15,6 +15,9 @@ export const MAX_ZONE_CORNERS = 64;
  */
 export const MAX_LIGHT_ZONES = 64;
 
+/** The farthest a roof's daylight may reach, in cells. */
+export const MAX_ROOF_REACH = 30;
+
 const lists = new WeakMap<object, LightZone[]>();
 
 function isPoint(value: unknown): value is Point {
@@ -33,6 +36,7 @@ function readZone(id: string, value: unknown): LightZone | null {
     ambient: Math.min(1, Math.max(0, value.ambient)),
     ...(typeof value.name === 'string' && value.name !== '' && { name: value.name }),
     ...(isHexColor(value.ambientColor) && { ambientColor: value.ambientColor }),
+    ...(typeof value.roof === 'number' && Number.isFinite(value.roof) && value.roof > 0 && { roof: Math.min(MAX_ROOF_REACH, value.roof) }),
   };
 }
 

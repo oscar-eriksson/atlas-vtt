@@ -43,4 +43,7 @@ export const FORK_UNTRANSLATED_KEYS: ReadonlySet<string> = new Set([
   'wall.showDoorToPlayers',
   'light.schedule.day',
   'light.schedule.above',
+  'light.zoneRoof',
+  'light.zoneRoofOff',
+  'light.zoneRoofCells',
 ]);
