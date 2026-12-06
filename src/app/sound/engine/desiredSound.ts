@@ -184,6 +184,7 @@ export function desiredSound(state: TableSound, tableMs: number): DesiredSound {
   };
   if (state.music) add(musicVoice(state.music, false, silence, tableMs));
   for (const play of state.layers) add(layerVoice(play, false, silence, tableMs));
+  for (const play of state.shots ?? []) add(layerVoice(play, false, silence, tableMs));
   for (const play of state.outgoing) if (!isOver(play.fade, tableMs)) add(musicVoice(play, true, silence, tableMs));
   for (const play of state.outgoingLayers) if (!isOver(play.fade, tableMs)) add(layerVoice(play, true, silence, tableMs));
   return {

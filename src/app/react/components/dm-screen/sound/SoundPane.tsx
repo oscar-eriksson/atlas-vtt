@@ -14,6 +14,7 @@ import { useAtlasUI } from '../../../root/AtlasUIContext';
 import { LibraryView } from './library/LibraryView';
 import { MeterBoard } from './meterBoard';
 import { MoodGrid } from './MoodGrid';
+import { ShotBoard } from './ShotBoard';
 import { SoundDesk } from './SoundDesk';
 import { announceSound, SoundLiveRegion } from './SoundLiveRegion';
 import { useMoods, useSoundValue, useStoredSounds, useStoreValue } from './useSound';
@@ -101,6 +102,7 @@ export function SoundPane({ active }: SoundPaneProps): React.JSX.Element {
         <div className="atlas-sound-stage">
           {libraryShown ? <LibraryView query={query} onQuery={setQuery} railSlot={railSlot} /> : <div className="atlas-sound-lib" aria-busy="true" />}
           <div className="atlas-sound-moods">
+            <ShotBoard app={app} director={director} />
             {moods.length > 0 && <MoodGrid app={app} director={director} moods={moods} search={searching} moveMood={moveMood} onNewMood={nameNewMood} />}
             {!moodsRead && showMoodsSkeleton && <MoodsSkeleton />}
             {moods.length === 0 && moodsRead && (

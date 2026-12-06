@@ -1,5 +1,5 @@
 import type { LayerPlay, MoodMusic, MusicPlay, MusicRepeat, RoomId, SoundFade, SoundInfo, TableSound } from '../sound/soundTypes';
-import { fadeProgress } from '../sound/engine/soundMath';
+import { fadeProgress, FRAMES_PER_MS } from '../sound/engine/soundMath';
 
 /** How far ahead of now a change begins on one machine; a table online asks for more. */
 export const OFFLINE_LEAD_MS = 50;
@@ -45,14 +45,24 @@ const isUnderWay = (fade: SoundFade, now: number): boolean => fadeProgress(fade.
 
 /** Whether anything sounds or may sound again: Silence holds a mix, and a fade out is still heard. */
 export function isPlaying(state: TableSound, now: number): boolean {
-  return state.music !== null || state.layers.length > 0 || state.outgoing.some((play) => isUnderWay(play.fade, now)) || state.outgoingLayers.some((play) => isUnderWay(play.fade, now));
+  return state.music !== null || (state.shots ?? []).some((shot) => !shotEnded(shot, now)) || state.layers.length > 0 || state.outgoing.some((play) => isUnderWay(play.fade, now)) || state.outgoingLayers.some((play) => isUnderWay(play.fade, now));
 }
 
-/** What has finished fading out is dropped, so a long session's state stays small. */
+/** Time after a one-shot's last frame before it is dropped: the clocks of players run a little apart. */
+const SHOT_GRACE_MS = 1500;
+
+/** Whether a one-shot has played to its end. */
+export function shotEnded(shot: LayerPlay, now: number): boolean {
+  return now > shot.startAt + shot.sound.frames / FRAMES_PER_MS + SHOT_GRACE_MS;
+}
+
+/** What has finished fading out or playing is dropped, so a long session's state stays small. */
 export function withoutFinished(state: TableSound, now: number): TableSound {
   const outgoing = state.outgoing.filter((play) => isUnderWay(play.fade, now));
   const outgoingLayers = state.outgoingLayers.filter((play) => isUnderWay(play.fade, now));
-  return outgoing.length === state.outgoing.length && outgoingLayers.length === state.outgoingLayers.length ? state : { ...state, outgoing, outgoingLayers };
+  const shots = (state.shots ?? []).filter((shot) => !shotEnded(shot, now));
+  const same = outgoing.length === state.outgoing.length && outgoingLayers.length === state.outgoingLayers.length && shots.length === (state.shots ?? []).length;
+  return same ? state : { ...state, outgoing, outgoingLayers, ...(state.shots && { shots }) };
 }
 
 /**
@@ -89,6 +99,7 @@ export function onShiftedClock(state: TableSound, deltaMs: number): TableSound {
     music: state.music && shifted(state.music),
     outgoing: state.outgoing.map(shifted),
     layers: state.layers.map(shifted),
+    ...(state.shots && { shots: state.shots.map(shifted) }),
     outgoingLayers: state.outgoingLayers.map(shifted),
   });
 }

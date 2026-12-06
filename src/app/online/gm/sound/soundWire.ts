@@ -23,7 +23,7 @@ export interface WireSound {
  */
 export function keysOfState(state: TableSound): string[] {
   const tracks = (play: MusicPlay): SoundInfo[] => play.tracks.slice(0, MAX_SOUND_TRACKS);
-  const sounds = [...(state.music ? tracks(state.music) : []), ...state.outgoing.flatMap(tracks), ...state.layers.map((play) => play.sound), ...state.outgoingLayers.map((play) => play.sound)];
+  const sounds = [...(state.music ? tracks(state.music) : []), ...state.outgoing.flatMap(tracks), ...state.layers.map((play) => play.sound), ...(state.shots ?? []).map((play) => play.sound), ...state.outgoingLayers.map((play) => play.sound)];
   return [...new Set(sounds.map((sound) => sound.key))];
 }
 
@@ -43,7 +43,8 @@ export function wireState(state: TableSound, soundOf: (key: string) => WireSound
     silenceFade: state.silenceFade,
     music: state.music ? music(state.music) : null,
     outgoing: state.outgoing.slice(-MAX_SOUND_OUTGOING).map(music),
-    layers: state.layers.slice(0, MAX_SOUND_LAYERS).map(layer),
+    // One-shots go among the layers: a page plays a sound that does not loop once, and needs to be taught nothing.
+    layers: [...state.layers.slice(0, MAX_SOUND_LAYERS - (state.shots?.length ?? 0)), ...(state.shots ?? [])].slice(0, MAX_SOUND_LAYERS).map(layer),
     outgoingLayers: state.outgoingLayers.slice(-MAX_SOUND_OUTGOING).map(layer),
     ...(state.room && { room: state.room }),
   };

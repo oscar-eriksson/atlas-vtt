@@ -44,4 +44,8 @@ export const FORK_UNTRANSLATED_KEYS: ReadonlySet<string> = new Set([
   'light.schedule.day',
   'light.schedule.above',
   'light.zoneRoof',
+  'audio.shots.title',
+  'audio.shots.empty',
+  'audio.shots.missing',
+  'audio.shots.notReady',
 ]);

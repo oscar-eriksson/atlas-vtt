@@ -103,6 +103,10 @@ export const audio = {
   'audio.problem.notConverted': '{name}: not converted yet',
   'audio.problem.refused': '{name}: {reason}. {next}',
 
+  'audio.shots.title': 'Soundboard',
+  'audio.shots.empty': 'Drop sounds here from the library. Each plays once, over everything else, when you press it. Right-click a button to remove it.',
+  'audio.shots.missing': '{name} is no longer in the library.',
+  'audio.shots.notReady': '{name} is being prepared: press it again in a moment.',
   'audio.mood.none': 'No moods yet',
   'audio.mood.noneFound': 'No moods found',
   'audio.mood.noneHint': 'Make a mix below, then save it as a mood.',

@@ -7,7 +7,7 @@ import type { SoundOutput } from './soundOutput';
 import type { SoundShelf } from './soundShelf';
 import { applyDueListChange } from './trackEnd';
 import { applyDueLoopSeams } from './loopSeam';
-import { isPlaying, OFFLINE_LEAD_MS, onShiftedClock } from './tableSound';
+import { isPlaying, OFFLINE_LEAD_MS, onShiftedClock, shotEnded, withoutFinished } from './tableSound';
 import type { TableClock } from './tableClock';
 
 const PULSE_MS = 250;
@@ -68,7 +68,7 @@ export class SoundTable {
   /** The clock itself jumped by this much: its first answer from the table, on a machine whose own clock is off. */
   clockStepped(deltaMs: number): void {
     const { table, paused } = this.current;
-    if (table.silenced || table.music || table.layers.length > 0 || table.outgoing.length > 0 || table.outgoingLayers.length > 0 || paused) {
+    if (table.silenced || table.music || table.layers.length > 0 || (table.shots?.length ?? 0) > 0 || table.outgoing.length > 0 || table.outgoingLayers.length > 0 || paused) {
       this.commit({ ...this.current, table: onShiftedClock(table, deltaMs), ...(paused && { paused: pauseOnShiftedClock(paused, deltaMs) }) });
     }
   }
@@ -134,12 +134,19 @@ export class SoundTable {
     this.timer = null;
   }
 
+  private dropEndedShots(now: number): void {
+    const { table } = this.current;
+    if (!table.shots?.some((shot) => shotEnded(shot, now))) return;
+    this.commit({ ...this.current, table: withoutFinished(table, now) });
+  }
+
   private pulse(): void {
     this.output.tick();
     const { leadMs } = this.tableClock;
     const now = this.now();
     const aheadMs = Math.max(LIST_CHANGE_AHEAD_MS, leadMs * 2);
     const options = { leadMs, crossfadeMs: this.host.crossfadeMs() };
+    this.dropEndedShots(now);
     this.commit(applyDueLoopSeams(applyDueListChange(this.current, now, aheadMs, options), now, aheadMs, options));
     this.noteSounding();
     this.pulses++;

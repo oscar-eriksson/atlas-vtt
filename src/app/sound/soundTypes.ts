@@ -118,6 +118,9 @@ export interface MusicPlay {
   fromFrame?: number;
 }
 
+/** One-shots that may sound at once; a press past it cuts the oldest. */
+export const MAX_SHOTS = 6;
+
 export interface LayerPlay {
   sound: SoundInfo;
   startAt: number;
@@ -160,4 +163,9 @@ export interface TableSound {
   outgoingLayers: LayerPlay[];
   /** Unset: `DEFAULT_ROOM`, as it always was. */
   room?: SoundRoom;
+  /**
+   * One-shots from the soundboard that play once and are dropped when they end. They go to players among
+   * the layers (`wireState`), so a page that never heard of them plays them as a sound that does not loop.
+   */
+  shots?: LayerPlay[];
 }

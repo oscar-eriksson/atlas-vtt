@@ -1,7 +1,7 @@
 import type { LayerPlay, MusicPlay, MusicRepeat, RoomId, SoundInfo, TableSound } from '../sound/soundTypes';
 import { DEFAULT_ROOM } from '../sound/soundTypes';
 import { heldStart, musicHeldStart } from '../sound/engine/soundTimeline';
-import { MAX_MOOD_LAYERS } from '../sound/soundTypes';
+import { MAX_MOOD_LAYERS, MAX_SHOTS } from '../sound/soundTypes';
 import { changed, enteringLayer, enteringMusic, FADER_MS, leaving, OFFLINE_LEAD_MS, rampFade, ROOM_FADE_MS, SILENCE_FADE_MS, withoutFinished, withReverb } from './tableSound';
 
 /**
@@ -38,6 +38,18 @@ export function addLayer(state: TableSound, sound: SoundInfo, gainDb: number, no
     });
   }
   return changed(live, { layers: [...live.layers, enteringLayer(sound, gainDb, now + leadMs, fadeMs, reverb)], ...liftedByFirstSound(live, now) });
+}
+
+/** A one-shot comes in over this long: soon enough to feel direct, long enough not to click. */
+const SHOT_ATTACK_MS = 15;
+
+/** A one-shot of the soundboard: it plays once from `now` plus the lead, whatever else sounds, and is dropped when it ends. */
+export function addShot(state: TableSound, sound: SoundInfo, gainDb: number, now: number, leadMs = OFFLINE_LEAD_MS): TableSound {
+  const live = withoutFinished(state, now);
+  const once: SoundInfo = { ...sound };
+  delete once.loop;
+  const shot = enteringLayer(once, gainDb, now + leadMs, SHOT_ATTACK_MS);
+  return changed(live, { shots: [...(live.shots ?? []).slice(-(MAX_SHOTS - 1)), shot], ...liftedByFirstSound(live, now) });
 }
 
 export function removeLayer(state: TableSound, key: string, now: number, fadeMs: number): TableSound {
@@ -101,10 +113,11 @@ export function stopMusic(state: TableSound, now: number, fadeMs: number): Table
 /** Fades everything out, and leaves nothing to come back: the end of a session, not a Silence. Under one it ends that too, and what it kept quiet just goes. */
 export function stopAll(state: TableSound, now: number, fadeMs: number): TableSound {
   const live = withoutFinished(state, now);
-  if (live.silenced) return changed(live, { music: null, layers: [], ...silenceLifted(now) });
+  if (live.silenced) return changed(live, { music: null, layers: [], shots: [], ...silenceLifted(now) });
   return changed(live, {
     music: null,
     layers: [],
+    shots: [],
     outgoing: live.music ? [...live.outgoing, leaving(live.music, now, fadeMs)] : live.outgoing,
     outgoingLayers: [...live.outgoingLayers, ...live.layers.map((play) => leaving(play, now, fadeMs))],
   });

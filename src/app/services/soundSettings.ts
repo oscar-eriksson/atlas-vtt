@@ -9,9 +9,21 @@ export interface SoundSettings {
   crossfadeSeconds: number;
   /** Whether a presented scene's mood and a fight's mood play by themselves. */
   followScenes: boolean;
+  /** The soundboard's one-shot buttons, in the order they show. */
+  shots: readonly SoundShot[];
 }
 
-export const DEFAULT_SOUND_SETTINGS: SoundSettings = { musicDb: 0, ambienceDb: -6, masterDb: 0, fadeSeconds: 4, crossfadeSeconds: 4, followScenes: true };
+/** A button of the soundboard: a sound (a record's id) that plays once over everything else. */
+export interface SoundShot {
+  id: string;
+  name: string;
+  sound: string;
+  levelDb: number;
+}
+
+export const MAX_SOUND_SHOTS = 48;
+
+export const DEFAULT_SOUND_SETTINGS: SoundSettings = { musicDb: 0, ambienceDb: -6, masterDb: 0, fadeSeconds: 4, crossfadeSeconds: 4, followScenes: true, shots: [] };
 
 /** Every fader's range: this device's levels and the mix's own (music and layers), which moods store and a Stream Deck moves. */
 export const CHANNEL_DB_RANGE = { min: -60, max: 6 } as const;
@@ -23,6 +35,21 @@ function readDb(value: unknown, fallback: number): number {
 }
 
 /** The stored settings, which a hand or a sync tool may have changed: what cannot be read is the default. */
+function readShots(value: unknown): SoundShot[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const shots: SoundShot[] = [];
+  for (const entry of value as unknown[]) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const { id, name, sound, levelDb } = entry as Record<string, unknown>;
+    if (typeof id !== 'string' || id === '' || seen.has(id) || typeof name !== 'string' || typeof sound !== 'string' || sound === '') continue;
+    seen.add(id);
+    shots.push({ id, name, sound, levelDb: readDb(levelDb, 0) });
+    if (shots.length === MAX_SOUND_SHOTS) break;
+  }
+  return shots;
+}
+
 export function readSoundSettings(value: unknown): SoundSettings {
   const stored: Record<string, unknown> = typeof value === 'object' && value !== null ? { ...value } : {};
   const { fadeSeconds, crossfadeSeconds, followScenes } = stored;
@@ -33,5 +60,6 @@ export function readSoundSettings(value: unknown): SoundSettings {
     fadeSeconds: typeof fadeSeconds === 'number' && Number.isFinite(fadeSeconds) ? Math.min(MAX_FADE_SECONDS, Math.max(0, fadeSeconds)) : DEFAULT_SOUND_SETTINGS.fadeSeconds,
     crossfadeSeconds: typeof crossfadeSeconds === 'number' && Number.isFinite(crossfadeSeconds) ? Math.min(MAX_CROSSFADE_SECONDS, Math.max(0, crossfadeSeconds)) : DEFAULT_SOUND_SETTINGS.crossfadeSeconds,
     followScenes: followScenes !== false,
+    shots: readShots(stored.shots),
   };
 }

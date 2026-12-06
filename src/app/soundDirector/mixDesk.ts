@@ -1,7 +1,7 @@
 import { DEFAULT_ROOM, type Mood, type MusicRepeat, type RoomId, type SoundInfo, type SoundRecord, type TableSound } from '../sound/soundTypes';
 import { applySoonest, readyToJoin } from './libraryMix';
 import type { DirectorMoods } from './directorDeps';
-import { addLayer, withCurrentInfos, setLayerLevel, setLayerMuted, setLayerReverb, setMusicLevel, setMusicMuted, setMusicReverb, setRoom, stopAll } from './liveEdits';
+import { addLayer, addShot, withCurrentInfos, setLayerLevel, setLayerMuted, setLayerReverb, setMusicLevel, setMusicMuted, setMusicReverb, setRoom, stopAll } from './liveEdits';
 import { mixDiffersFrom } from './mixChange';
 import { bringBack, editPausedMusic, pauseMusic, resumeMusic, stopEverything } from './musicPause';
 import { musicPosition, nextTrack, playTrack, previousTrack, seekMusic, skipTrack, soundingTrack } from './musicList';
@@ -115,6 +115,19 @@ export class MixDesk {
     const refused = next.table === mix.table && next.listChange === mix.listChange;
     if (!refused) this.table.commit(next);
     return !refused;
+  }
+
+  /** A soundboard sound plays once over whatever sounds, for the whole table. False while its copy is not ready: it is asked for and the next press plays. */
+  fireShot(record: SoundRecord, levelDb: number): boolean {
+    const info = this.shelf.infoOf(record);
+    if (!info) {
+      this.shelf.request([record], true);
+      return false;
+    }
+    this.output.unlock();
+    const { now, leadMs } = this.table.timing();
+    this.table.commit({ ...this.table.mix, table: addShot(this.table.mix.table, info, levelDb, now, leadMs) });
+    return true;
   }
 
   /** Music plays now on the default fade, or as soon as its copy is here; what follows it in the selection goes on from it. The last press wins over one still waiting for its copy. */

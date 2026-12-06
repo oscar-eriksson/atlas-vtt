@@ -32,7 +32,7 @@ const DEFAULT_PLAYER_VIEW = {
   showCommandPalette: false, showCursors: false, initiativeScale: 1, initiativePulse: false, turnBannerAtLists: false, turnDim: false,
   initiativeMaxCards: 0, playersDraw: false, playersOpenDoors: false, sharedVision: false,
 };
-const DEFAULT_SOUND = { musicDb: 0, ambienceDb: -6, masterDb: 0, fadeSeconds: 4, crossfadeSeconds: 4, followScenes: true };
+const DEFAULT_SOUND = { musicDb: 0, ambienceDb: -6, masterDb: 0, fadeSeconds: 4, crossfadeSeconds: 4, followScenes: true, shots: [] };
 const DEFAULT_DUNGEON = {
   style: 'crayon', view: { grid: 'dotted', smallTiles: false, water: true, props: true, shadow: true, secrets: true, monochrome: false },
   theme: 'any', tags: [], floors: 1, bossRoom: true, fiveRoom: false,
