@@ -15,11 +15,9 @@ const DAYLIGHT = '#fff4d6';
 /** How far the probe across a roof's edge reaches to either side, in cells: a wall that close to the edge closes it. */
 const PROBE_CELLS = 0.35;
 /** How far apart openings are looked for along the edge, in cells. */
-const STEP_CELLS = 0.25;
-/** Openings narrower than this many steps are no opening. */
-const MIN_RUN = 2;
-/** A wide opening gets a light about every this many steps (two cells). */
-const LIGHT_EVERY = 8;
+const STEP_CELLS = 1 / 12;
+/** A wide opening gets a light about every this many steps (two cells); an arrow slit is one step wide. */
+const LIGHT_EVERY = 24;
 
 export function roofDaylight(ambient: number): boolean {
   return ambient >= ROOF_DAYLIGHT_FROM;
@@ -53,7 +51,17 @@ function inside(point: Point, polygon: readonly Point[]): boolean {
  * `ROOF_DAYLIGHT_FROM`.
  */
 export function roofLights(zones: readonly LightZone[], walls: readonly WallSegment[], ambient: number, scale: UnitScale): ActiveLight[] {
-  if (!roofDaylight(ambient)) return [];
+  if (!roofDaylight(ambient) || !zones.some(isRoof)) return [];
+  if (last && last.zones === zones && last.walls === walls && last.cell === scale.cellSize && last.unit === scale.unitDistance) return last.lights;
+  const lights = tracedOpenings(zones, walls, scale);
+  last = { zones, walls, cell: scale.cellSize, unit: scale.unitDistance, lights };
+  return lights;
+}
+
+// The same openings while the zones and walls stay: tracing them takes some thousand wall checks.
+let last: { zones: readonly LightZone[]; walls: readonly WallSegment[]; cell: number; unit: number; lights: ActiveLight[] } | null = null;
+
+function tracedOpenings(zones: readonly LightZone[], walls: readonly WallSegment[], scale: UnitScale): ActiveLight[] {
   const blocking = walls.filter((wall) => !blocksNothing(wall) && concerns(wall, 'light'));
   const lights: ActiveLight[] = [];
   const step = scale.cellSize * STEP_CELLS;
@@ -74,7 +82,7 @@ export function roofLights(zones: readonly LightZone[], walls: readonly WallSegm
       if (inside({ x: middle.x + nx * probe, y: middle.y + ny * probe }, polygon)) { nx = -nx; ny = -ny; }
       let run: number[] = [];
       const flush = (): void => {
-        if (run.length >= MIN_RUN) {
+        if (run.length > 0) {
           const count = Math.ceil(run.length / LIGHT_EVERY);
           const first = run[0]!;
           const span = run[run.length - 1]! - first;
@@ -85,7 +93,7 @@ export function roofLights(zones: readonly LightZone[], walls: readonly WallSegm
         }
         run = [];
       };
-      for (let d = 0; d <= length; d += step) {
+      for (let d = step / 2; d < length; d += step) {
         const x = from.x + ux * d;
         const y = from.y + uy * d;
         const outer = { x: x + nx * probe, y: y + ny * probe };
