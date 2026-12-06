@@ -13,11 +13,13 @@ export const DEFAULT_ROOF_REACH = 6;
 
 const DAYLIGHT = '#fff4d6';
 /** How far the probe across a roof's edge reaches to either side, in cells: a wall that close to the edge closes it. */
-const PROBE_CELLS = 0.75;
+const PROBE_CELLS = 0.35;
 /** How far apart openings are looked for along the edge, in cells. */
 const STEP_CELLS = 0.25;
-/** Openings narrower than this many steps are no opening, and a wider one gets a light about every this many steps. */
+/** Openings narrower than this many steps are no opening. */
 const MIN_RUN = 2;
+/** A wide opening gets a light about every this many steps (two cells). */
+const LIGHT_EVERY = 8;
 
 export function roofDaylight(ambient: number): boolean {
   return ambient >= ROOF_DAYLIGHT_FROM;
@@ -73,8 +75,13 @@ export function roofLights(zones: readonly LightZone[], walls: readonly WallSegm
       let run: number[] = [];
       const flush = (): void => {
         if (run.length >= MIN_RUN) {
-          const at = (run[0]! + run[run.length - 1]!) / 2;
-          lights.push(daylight(`roof:${zone.id}:${index++}`, from.x + ux * at + nx * probe, from.y + uy * at + ny * probe, reach));
+          const count = Math.ceil(run.length / LIGHT_EVERY);
+          const first = run[0]!;
+          const span = run[run.length - 1]! - first;
+          for (let k = 0; k < count; k++) {
+            const at = first + (span * (k + 0.5)) / count;
+            lights.push(daylight(`roof:${zone.id}:${index++}`, from.x + ux * at + nx * probe, from.y + uy * at + ny * probe, reach));
+          }
         }
         run = [];
       };
