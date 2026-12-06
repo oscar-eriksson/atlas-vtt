@@ -13,13 +13,16 @@ export interface SoundSettings {
   shots: readonly SoundShot[];
 }
 
-/** A button of the soundboard: a sound (a record's id) that plays once over everything else. */
+/** A button of the soundboard: sounds (records' ids) of which one, chosen at random, plays once over everything else. */
 export interface SoundShot {
   id: string;
   name: string;
-  sound: string;
+  sounds: readonly string[];
   levelDb: number;
 }
+
+/** How many variants one button holds. */
+export const MAX_SHOT_SOUNDS = 24;
 
 export const MAX_SOUND_SHOTS = 48;
 
@@ -41,10 +44,14 @@ function readShots(value: unknown): SoundShot[] {
   const shots: SoundShot[] = [];
   for (const entry of value as unknown[]) {
     if (typeof entry !== 'object' || entry === null) continue;
-    const { id, name, sound, levelDb } = entry as Record<string, unknown>;
-    if (typeof id !== 'string' || id === '' || seen.has(id) || typeof name !== 'string' || typeof sound !== 'string' || sound === '') continue;
+    const { id, name, sound, sounds, levelDb } = entry as Record<string, unknown>;
+    if (typeof id !== 'string' || id === '' || seen.has(id) || typeof name !== 'string') continue;
+    // A button made before a button held several sounds names one.
+    const named = (Array.isArray(sounds) ? sounds : [sound]).filter((one): one is string => typeof one === 'string' && one !== '');
+    const held = [...new Set(named)].slice(0, MAX_SHOT_SOUNDS);
+    if (held.length === 0) continue;
     seen.add(id);
-    shots.push({ id, name, sound, levelDb: readDb(levelDb, 0) });
+    shots.push({ id, name, sounds: held, levelDb: readDb(levelDb, 0) });
     if (shots.length === MAX_SOUND_SHOTS) break;
   }
   return shots;

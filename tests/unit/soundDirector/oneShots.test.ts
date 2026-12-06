@@ -32,3 +32,14 @@ describe('a one-shot of the soundboard', () => {
     expect(stopAll(addShot(EMPTY_TABLE_SOUND, BANG, 0, 1000, 50), 1100, 1000).shots).toEqual([]);
   });
 });
+
+describe('a button with several sounds', () => {
+  it('plays one by chance and never the same twice in a row while it has another', async () => {
+    const { pickSound } = await import('../../../src/app/soundDirector/shotBoard');
+    expect(pickSound(['a', 'b', 'c'], 'b', () => 0)).toBe('a');
+    expect(pickSound(['a', 'b', 'c'], 'b', () => 0.99)).toBe('c');
+    expect(pickSound(['a', 'b'], 'a', () => 0)).toBe('b');
+    expect(pickSound(['a'], 'a')).toBe('a');
+    expect(pickSound([], undefined)).toBeUndefined();
+  });
+});

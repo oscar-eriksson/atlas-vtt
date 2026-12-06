@@ -104,7 +104,7 @@ export const audio = {
   'audio.problem.refused': '{name}: {reason}. {next}',
 
   'audio.shots.title': 'Soundboard',
-  'audio.shots.empty': 'Drop sounds here from the library. Each plays once, over everything else, when you press it. Right-click a button to remove it.',
+  'audio.shots.empty': 'Drop sounds here from the library. Each plays once, over everything else, when you press it. Drop more sounds onto a button and it plays one of them at random. Right-click a button to remove it.',
   'audio.shots.missing': '{name} is no longer in the library.',
   'audio.shots.notReady': '{name} is being prepared: press it again in a moment.',
   'audio.mood.none': 'No moods yet',

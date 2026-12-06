@@ -359,3 +359,10 @@
   color: var(--atlas-sound-muted);
   font-size: $font-ui-small;
 }
+
+// How many sounds a button chooses between.
+.atlas-sound-shot__count {
+  margin-inline-start: $spacing-s;
+  color: var(--atlas-sound-muted);
+  font-size: $font-ui-small;
+}
