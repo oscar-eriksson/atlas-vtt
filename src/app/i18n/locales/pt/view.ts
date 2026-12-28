@@ -8,7 +8,7 @@ export const view: Translation = {
   'view.zoomIn': 'Aumentar zoom',
   'view.zoomOut': 'Diminuir zoom',
   'view.pathCopied': 'Caminho do arquivo copiado para a área de transferência',
-  'view.rename': 'Renomear…',
+  'view.rename': 'Renomear',
   'view.reveal': 'Mostrar no explorador de arquivos',
   'view.splitDown': 'Dividir para baixo',
   'view.splitRight': 'Dividir para a direita',
@@ -23,4 +23,5 @@ export const view: Translation = {
   'view.playerTitle': 'Visão dos jogadores: {name}',
   'view.playerDefault': 'Visão dos jogadores',
   'view.noGraphics': 'O Atlas precisa de aceleração gráfica para desenhar mapas. Ative a aceleração de hardware nas configurações gerais do Obsidian ou verifique seus drivers de vídeo.',
+  'view.noGraphicsHelp': 'Solução de problemas gráficos',
 };

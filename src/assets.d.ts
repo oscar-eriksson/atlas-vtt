@@ -3,6 +3,11 @@ declare module '*.webp' {
   export default url;
 }
 
+declare module '*.avif' {
+  const url: string;
+  export default url;
+}
+
 declare module '*?inline' {
   const dataUrl: string;
   export default dataUrl;
@@ -18,3 +23,8 @@ declare module '*?worker&inline' {
 /** Stylesheets are imported for their side effect alone: Vite bundles them into `styles.css`. */
 declare module '*.css' {}
 declare module '*.scss' {}
+
+/** Vite's eager glob helper, declared here because root `tsconfig.json` sets `"types": []`. */
+interface ImportMeta {
+  glob<T>(pattern: string | string[], options: { eager: true; import?: string }): Record<string, T>;
+}

@@ -23,7 +23,7 @@ vi.mock('../../src/app/pixi/lighting/createSceneLighting', () => ({
     isEnabled: () => deps.store.getState().lighting.enabled,
     currentSight: () => SEES_ALL,
     sightIsCurrent: () => true,
-    lightReaches: () => [],
+    lightReaches: () => [], lightKeys: () => [],
     ambientLight: () => ({ ambient: 1 }),
     refreshBounds: () => undefined,
     resetExplored: () => undefined,
@@ -48,7 +48,7 @@ function harness(options: { tokens?: boolean } = {}) {
   const playersSeeInFrame = vi.fn(() => seenInFrame);
   const getPlayerViewLayers = vi.fn((seen: (id: string) => boolean): LayerVisibility[] => [{ layer: part, visible: seen('goblin') }]);
   const measures = measuresPicture(
-    { getPlayerViewLayers, getGmViewLayers: (): LayerVisibility[] => [{ layer: part, visible: true }], effects: { stillFor: () => () => undefined } },
+    { getPlayerViewLayers, getGmViewLayers: (): LayerVisibility[] => [{ layer: part, visible: true }], standFor: () => () => undefined, effects: { stillFor: () => () => undefined } },
     () => (options.tokens === false ? undefined : { playersSeeInFrame }),
   );
   return { measures, part, sight, seenInFrame, playersSeeInFrame, getPlayerViewLayers };

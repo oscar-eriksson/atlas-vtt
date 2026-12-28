@@ -4,7 +4,7 @@ import { cn } from '../../../../utils/cn';
 import { CloseButton } from '../../../packages/components/primitives/CloseButton';
 import { chainDepth, layoutDice, restingFrame, type DiceScene } from '../../../dice3d/diceScene';
 import type { ThrowStyle } from '../../../dice3d/diceDisplay';
-import { ratchet, reveal } from '../../../dice3d/audio/diceSounds';
+import { ratchet } from '../../../dice3d/audio/diceSounds';
 import type { DiceRollResult } from '../../../types/diceTypes';
 import type { RollAudience, RollSourcePresentation, UseDiceAvatar } from '../dice/diceSourcePresentation';
 import { DiceStage, type DiceStageHandle } from './DiceStage';
@@ -12,7 +12,8 @@ import { DiceRollHeader } from './DiceRollHeader';
 import { DiceRollEngraving } from './DiceRollEngraving';
 import { critText, hasBreakdown, rollBreakdown, rollFormula, rollLabel, shownFormula, titledByFormula, withSide } from './diceRollText';
 import { RollDigits } from './RollDigits';
-import { ROLL_LINGER_MS, useLingerTimer } from './useLingerTimer';
+import { useLingerTimer } from './useLingerTimer';
+import { dismissOnSurfaceClick } from './dismissOnSurfaceClick';
 import { useTotalCarry } from './useTotalCarry';
 import { listsDice, RolledDiceLine } from '../dice/RolledDiceLine';
 import { modifierSteps } from '../../../tools/namedModifiers';
@@ -32,7 +33,7 @@ interface DiceRollPanelProps {
   leaving: boolean;
   /** No sound, e.g. in the player window while the DM's window plays it. */
   muted: boolean;
-  /** Speed and wall hits of the throw; the counter keeps pace, the linger stays. */
+  /** Speed and wall hits of the throw, which the counter keeps pace with, and how long the result stands. */
   style: ThrowStyle;
   onClose: () => void;
   onDone: () => void;
@@ -53,8 +54,8 @@ const LINGER_STUCK_MS = 9000;
  * per modifier, visibly and audibly (`ratchet`). Adding at once would show a
  * number nobody can match to the dice.
  */
-const TICK_DELAY_MS = 420;
-const TICK_EVERY_MS = 260;
+const TICK_DELAY_MS = 310;
+const TICK_EVERY_MS = 225;
 /** The fade out (`atlas-dice-roll-out` in dice-roll.scss, a little shorter) and then the panel goes. */
 const LEAVE_MS = 430;
 const LEAVE_REDUCED_MS = 130;
@@ -68,19 +69,18 @@ const LEAVE_REDUCED_MS = 130;
 const MORPH = { type: 'spring', duration: 0.42, bounce: 0.16 } as const;
 
 /**
- * How long the panel stays before it leaves on its own. `throws` is how many
- * throws follow one another: one, and one more for every die of the longest
- * chain of explosions, each of which the ripcord has to wait out.
+ * How long the panel stays before it leaves on its own: `landedMs` once its dice lie still.
+ * `throws` is how many throws follow one another: one, and one more for every die of the
+ * longest chain of explosions, each of which the ripcord has to wait out.
  */
-function lingerMs(landed: boolean, throws: number): number {
-  return landed ? ROLL_LINGER_MS : LINGER_STUCK_MS * throws;
+function lingerMs(landed: boolean, throws: number, landedMs: number): number {
+  return landed ? landedMs : LINGER_STUCK_MS * throws;
 }
 
 /**
- * A roll as a call across the table, not a dialog: no backdrop, no focus trap,
- * and no surface that takes a click; its one control is the close button
- * (Escape dismisses every roll). The throw starts on its own, shows the number
- * and leaves.
+ * A roll as a call across the table, not a dialog: no backdrop, no focus trap. A click
+ * on it or its close button dismisses it (Escape dismisses every roll). The throw starts
+ * on its own, shows the number and leaves.
  */
 export function DiceRollPanel({ result, presentation, audience, scene, compact: compactNow, leaving, muted, style, onClose, onDone, onLanded, useAvatar }: DiceRollPanelProps): React.ReactElement {
   // A panel leaves at the size it had: a row displaced by a newer roll would
@@ -145,7 +145,7 @@ export function DiceRollPanel({ result, presentation, audience, scene, compact: 
 
   // The clock runs from the start: if the dice never land, the ripcord pulls. Landing starts it afresh,
   // and a pointer over the panel holds it.
-  useLingerTimer(leaving ? null : lingerMs(landed, 1 + chainDepth(scene.plan)), close, hovered);
+  useLingerTimer(leaving ? null : lingerMs(landed, 1 + chainDepth(scene.plan), style.lingerMs), close, hovered);
 
   const crit = landed ? result.crit ?? null : null;
   const label = withSide(rollLabel(result), result);
@@ -179,6 +179,7 @@ export function DiceRollPanel({ result, presentation, audience, scene, compact: 
       )}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
+      onClick={dismissOnSurfaceClick(close)}
     >
       <div
         ref={carry.sheet}
@@ -256,11 +257,7 @@ export function DiceRollPanel({ result, presentation, audience, scene, compact: 
           style={style}
           seed={result.id}
           frame={compact ? field : null}
-          onSettled={() => {
-            setLanded(true);
-            // The verdict belongs to the roll being watched; a displaced one reports silently.
-            if (!muted && !displaced.current) reveal(result.crit ?? null);
-          }}
+          onSettled={() => setLanded(true)}
           label={shown === null ? t('diceRoll.rolling', { formula: shownFormula(result.formula) }) : t('diceRoll.rolled', { label, total: String(shown) })}
           className="atlas-dice-roll__stage"
         />

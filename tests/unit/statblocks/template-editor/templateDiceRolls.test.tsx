@@ -35,7 +35,7 @@ function setup(session: FakeSession): void {
 
 async function openDiceRolls(): Promise<HTMLElement> {
   fireEvent.keyDown(screen.getByRole('button', { name: 'More template actions' }), { key: 'Enter' });
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Dice rolls…' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Dice rolls' }));
   return screen.getByRole('dialog', { name: 'Dice rolls' });
 }
 
@@ -62,7 +62,7 @@ describe('a template\'s dice rolls', () => {
     expect(sets['builtin:generic-creature']).toBeUndefined();
   });
 
-  it('are picked in Dice rolls…: the collection\'s dice first with its set, a pick one undo step', async () => {
+  it('are picked in Dice rolls: the collection\'s dice first with its set, a pick one undo step', async () => {
     const session = new FakeSession(sampleTemplate());
     setup(session);
     const dialog = await openDiceRolls();
@@ -112,22 +112,11 @@ describe('a template\'s dice rolls', () => {
   it('opens the dice lab over the dialog, and Escape closes the lab alone', async () => {
     setup(new FakeSession(sampleTemplate()));
     const dialog = await openDiceRolls();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Dice lab…' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Dice lab' }));
     const lab = screen.getByRole('dialog', { name: 'Dice lab' });
     expect(within(lab).getByRole('list', { name: 'Dice sets' })).toBeTruthy();
     fireEvent.keyDown(lab, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Dice lab' })).toBeNull());
     expect(screen.getByRole('dialog', { name: 'Dice rolls' })).toBeTruthy();
-  });
-
-  it('cannot be picked on a template from a newer Atlas', async () => {
-    const session = new FakeSession(sampleTemplate(), { readOnly: true });
-    setup(session);
-    const dialog = await openDiceRolls();
-    const choices = within(dialog).getAllByRole('option');
-    expect(choices.every((choice) => choice.getAttribute('aria-disabled') === 'true')).toBe(true);
-    fireEvent.click(choices[1]!);
-    fireEvent.keyDown(choices[1]!, { key: 'Enter' });
-    expect(session.template).not.toHaveProperty('diceSetId');
   });
 });

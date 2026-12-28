@@ -1,3 +1,4 @@
+import { resourceUrl } from '../utils/assetFormatters';
 import React, { useState, type RefObject } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { TokenCreator } from '../TokenCreator';
@@ -140,6 +141,8 @@ export function ModalLayer({
               imagePath: (crud.editingToken as TokenAsset).imagePath,
               tags: crud.editingToken.tags || [],
               showRing: (crud.editingToken as TokenAsset).showRing ?? true,
+              look: (crud.editingToken as TokenAsset).look,
+              wholeArtUrl: resourceUrl(data.app, (crud.editingToken as TokenAsset).look?.art?.picture),
               size: (crud.editingToken as TokenAsset).size,
             } : null}
           />
@@ -201,7 +204,7 @@ export function ModalLayer({
         )}
       </AnimatePresence>
 
-      {/* Move or Copy to collection… */}
+      {/* Move or Copy to collection */}
       <AnimatePresence>
         {crud.collectionPick && (
           <CollectionPickerDialog
@@ -247,7 +250,7 @@ export function ModalLayer({
         onUpdateTag={tags.handleUpdateTag}
         onUpdateCollection={tags.handleUpdateCollection}
         onDeleteTag={tags.handleDeleteTag}
-        onDeleteCollection={tags.handleDeleteCollection}
+        onDeleteCollections={tags.handleDeleteCollections}
       />
 
       {/* Statblock Link Modal */}
@@ -282,6 +285,7 @@ export function ModalLayer({
         defaultValue={crud.inputModalState.defaultValue}
         onConfirm={crud.inputModalState.onConfirm}
         validation={crud.inputModalState.validation}
+        allowEmpty={crud.inputModalState.allowEmpty}
       />
 
       {/* Create Scene Modal */}
@@ -294,6 +298,7 @@ export function ModalLayer({
             assetService={data.assetService}
             backgroundPath={crud.createScenePrefill?.backgroundPath ?? null}
             defaultName={crud.createScenePrefill?.defaultName ?? ''}
+            defaultTags={crud.createScenePrefill?.defaultTags}
             onSceneCreated={onClose}
           />
         )}

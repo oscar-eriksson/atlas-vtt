@@ -17,7 +17,7 @@ import { createAtlasStorage, ATLAS_VERSION } from './services/MapPersistence';
 import type { CameraState, GridState } from './types/gridTypes';
 import type { AtlasPersistStorage } from './services/MapPersistence';
 import { normalizeImagePath } from './utils/pathUtils';
-import { createInitiativeActions } from './stores/initiativeSlice';
+import { createInitiativeActions, type InitiativeSlice } from './stores/initiativeSlice';
 import type { FightBinding } from './stores/initiativeFightStart';
 import { followTokensInTracker } from './stores/combatantTokens';
 import { createSceneObjectsActions, type SceneObjectsSlice } from './stores/sceneObjectsSlice';
@@ -30,6 +30,7 @@ import { createLootRollerActions, type LootRollerSlice } from './stores/lootRoll
 import { newId } from './utils/ids';
 import { withHistory } from './stores/history';
 import { withSurfaces } from './stores/viewSurfaces';
+import { withSeenTurn } from './stores/seenTurn';
 import { withWidgetOff } from './utils/widgetActivation';
 import type { TimerState } from './utils/timerWidget';
 import { createMapObjectsActions, type MapObjectsSlice } from './stores/mapObjectsSlice';
@@ -39,7 +40,7 @@ import { rulesLookup } from './services/mapRules';
 import type { MapMove } from './grid/mapStretch';
 import { objectsMovedWithMap } from './grid/mapStretchObjects';
 import { computeNextInstanceNumber } from './stores/tokenInstanceNumbers';
-import { placeTokens, raiseTokens, type TokenPlace } from './stores/tokenStacking';
+import { placeFollowers, placeTokens, raiseTokens, type TokenPlace } from './stores/tokenStacking';
 import type { ArtFloors } from './levels/levelSurfaces';
 import type { DiceRollResult } from './types/diceTypes';
 import { isAtlasToolAvailable } from './tools/toolAvailability';
@@ -117,7 +118,7 @@ export interface ViewAtlasState extends ViewState, UIActions {
 
   // Note Pin actions
   /** With `hex`, the note is linked to the hex containing (x, y) rather than pinned to the point. */
-  addNotePin: (x: number, y: number, notePath: string, icon?: string, options?: { hex?: boolean; sceneLevel?: string; showName?: boolean }) => string;
+  addNotePin: (x: number, y: number, notePath: string, icon?: string, options?: { hex?: boolean; sceneLevel?: string; showName?: boolean; link?: NotePin['link']; name?: string }) => string;
   /** Shows or hides the name of every pin at once, as one undo step. */
   setAllPinNames: (show: boolean) => void;
 
@@ -175,12 +176,11 @@ export interface ViewAtlasState extends ViewState, UIActions {
   clearSelection: () => void;
   moveTokensBulk: (ids: string[], dx: number, dy: number) => void;
   setTokenPositions: (positions: Array<{id: string, x: number, y: number}>) => void;
-  /**
-   * The pointer lets go of the tokens it dragged: `placeTokens` puts them at `positions`, on top
-   * of every other token, and they are no longer held. One write, so sight works the drop out once.
-   */
-  /** Puts dragged tokens down (`placeTokens`); `art` is what the view draws of the levels' maps, through which a token falls. */
-  dropTokens: (positions: readonly TokenPlace[], art?: ArtFloors) => void;
+  /** Puts `ids` above every other token in the map, preserving their relative order (`raiseTokens`). */
+  raiseTokens: (ids: readonly string[]) => void;
+  /** The pointer lets go of the tokens it dragged: `placeTokens` puts them at `positions`, on top
+   * of every other token, and they are no longer held. One write, so sight works the drop out once. `art`: the levels' maps as drawn, through which a token falls; `behind`: where those that came along behind them go (`placeFollowers`). */
+  dropTokens: (positions: readonly TokenPlace[], art?: ArtFloors, behind?: readonly TokenPlace[]) => void;
   /** Deletes every selected token, drawing, text and pin in one undo step. */
   deleteSelected: () => void;
   setIsDragging: (dragging: boolean) => void;
@@ -250,6 +250,10 @@ export interface ViewAtlasState extends ViewState, UIActions {
   setInitiativeTrackerOpen: (open: boolean) => void;
   addToInitiative: (entry: Omit<InitiativeEntry, 'id' | 'order' | 'isActive'>) => string;
   removeFromInitiative: InitiativeTurnActions['removeFromInitiative'];
+  askForInitiative: InitiativeSlice['askForInitiative'];
+  endInitiativeAsks: InitiativeSlice['endInitiativeAsks'];
+  throwPlayersInitiative: InitiativeSlice['throwPlayersInitiative'];
+  landPlayersInitiative: InitiativeSlice['landPlayersInitiative'];
   updateInitiativeEntry: (id: string, updates: Partial<InitiativeEntry>) => void;
   rollAllInitiative: (roll?: string, fromStatblocks?: ReadonlyMap<string, number>) => void;
   rollEntryInitiative: (id: string, roll?: string, fromStatblock?: number | null) => void;
@@ -332,20 +336,21 @@ export function createViewAtlasStore(app: App, viewId: string, plugin?: AtlasVTT
   let delayedStorageRef: ReturnType<typeof createDelayedStorage> | null = null;
 
   const createDelayedStorage = (): AtlasPersistStorage<PersistedViewState> => {
+    // The persisted slice last handed to storage. Immer preserves references for
+    // untouched branches, so a shallow key comparison tells us whether anything
+    // that is actually persisted changed since the last write.
+    let lastPersistedState: PersistedViewState | null = null;
     // Create storage lazily but only ONCE to preserve debounce state
     let currentStorage: AtlasPersistStorage<PersistedViewState> | null = null;
 
     const getOrCreateStorage = (): AtlasPersistStorage<PersistedViewState> | null => {
       if (!currentStorage && storeRef) {
-        currentStorage = createAtlasStorage<ViewAtlasState, PersistedViewState>(app, storeRef, plugin);
+        // A save that did not reach the file leaves nothing counted as saved, so the next store change writes again
+        currentStorage = createAtlasStorage<ViewAtlasState, PersistedViewState>(app, storeRef, plugin, () => { lastPersistedState = null; });
       }
       return currentStorage;
     };
 
-    // The persisted slice last handed to storage. Immer preserves references for
-    // untouched branches, so a shallow key comparison tells us whether anything
-    // that is actually persisted changed since the last write.
-    let lastPersistedState: PersistedViewState | null = null;
     const persistedSliceChanged = (next: PersistedViewState): boolean => {
       if (!lastPersistedState) return true;
       const keys = Object.keys(next) as Array<keyof PersistedViewState>;
@@ -409,7 +414,7 @@ export function createViewAtlasStore(app: App, viewId: string, plugin?: AtlasVTT
   const fight: FightBinding = { rules: rulesLookup(app), random: diceRandom };
 
   const store = create<ViewAtlasState>()(
-    withSurfaces(withHistory(UNDO_DEPTHS)(
+    withSurfaces(withSeenTurn(fight.rules)(withHistory(UNDO_DEPTHS)(
       subscribeWithSelector(
         persist(
           immer<ViewAtlasState>((set, get) => ({
@@ -703,7 +708,7 @@ export function createViewAtlasStore(app: App, viewId: string, plugin?: AtlasVTT
               return;
             }
             positions.forEach(({id, x, y}) => {
-              const token = draft.objects.tokens[id];
+              const token = Object.hasOwn(draft.objects.tokens, id) ? draft.objects.tokens[id] : undefined;
               if (token) {
                 token.x = x;
                 token.y = y;
@@ -711,8 +716,13 @@ export function createViewAtlasStore(app: App, viewId: string, plugin?: AtlasVTT
             });
           }),
 
-          dropTokens: (positions, art) => set((draft) => {
+          raiseTokens: (ids) => set((draft) => {
+            raiseTokens(draft.objects.tokens, ids);
+          }),
+
+          dropTokens: (positions, art, behind = []) => set((draft) => {
             const levelsBefore = new Map(positions.map(({ id }) => [id, draft.objects.tokens[id]?.level]));
+            if (behind.length > 0) placeFollowers(draft, behind);
             placeTokens(draft, positions, art);
             if (Object.keys(draft.heldTokens).length > 0) draft.heldTokens = {};
             // Tokens that went down or up stairs leave the selection, which stays on the level shown.
@@ -744,7 +754,7 @@ export function createViewAtlasStore(app: App, viewId: string, plugin?: AtlasVTT
                 kind: 'pin',
                 x, 
                 y, 
-                notePath,
+                notePath, ...(options?.link && { link: options.link }),
                 ...placedOnViewedLevel(draft),
               };
               if (icon) {
@@ -759,6 +769,7 @@ export function createViewAtlasStore(app: App, viewId: string, plugin?: AtlasVTT
               if (options?.showName) {
                 newPin.showName = true;
               }
+              if (options?.name) newPin.name = options.name;
               if (isPinLabelKind(icon)) {
                 newPin.label = nextPinLabel(draft.objects.pins, icon);
               }
@@ -966,7 +977,7 @@ export function createViewAtlasStore(app: App, viewId: string, plugin?: AtlasVTT
         }
       )
     )
-  ))
+  )))
 );
 
   // Set the store reference after creation

@@ -1,31 +1,31 @@
-import { Container, FederatedPointerEvent, Graphics, Sprite, Texture } from 'pixi.js';
+import { type Container, FederatedPointerEvent } from 'pixi.js';
 import { Viewport } from 'pixi-viewport';
 import type { ViewAtlasState } from '../storeFactory';
 import type { StoreApi } from 'zustand';
 import { getTokenRingCenterRadius } from './token-renderer/tokenRingMetrics';
-import { computeTokenPixelSize, computeTokenStrokeWidth, TOKEN_HANDLE_LABEL, tokenUIScale } from './token-renderer/tokenSizing';
-import { paintRotateHandle, rotateIconTexture, ROTATE_ICON_SHARE } from './rotateHandleLook';
+import { computeTokenPixelSize, computeTokenStrokeWidth, tokenHandlePlace } from './token-renderer/tokenSizing';
+import { createTokenHandle } from './token-renderer/tokenHandle';
+import { HeightChip } from './token-renderer/HeightChip';
+import type { MapButton } from './MapButton';
 import type { TokenGestureEventDetail } from '../types/atlasWindowEvents';
-import type { TokenHandleContainer } from './token-renderer/types';
 import { findTokenGroup } from './token-renderer/findTokenGroup';
 import type { TokenResizeUI } from './TokenResizeUI';
-import { isDarkTheme } from './utils/canvasBadgeColors';
 import { destroyTree } from './utils/destroyTree';
-import { HandleHitArea } from './utils/handleHitArea';
 import { levelObjects } from '../levels/levelObjects';
 import { mapTokens } from '../tokens/offMap';
 import { toolSwitch } from '../types/toolSwitches';
+import { TOKEN_RESIZE_ENDED, TOKEN_RESIZE_STARTED, TOKEN_SIZE_CHANGING, TOKEN_TURN_ENDED, TOKEN_TURN_STARTED, TOKENS_DRAG_UPDATE, TOKENS_ROTATION_UPDATE } from './tokenTurnEvents';
 
 export class TokenRotationUI {
   private viewport: Viewport;
   private store: StoreApi<ViewAtlasState>;
-  private rotationHandles: Map<string, TokenHandleContainer> = new Map();
+  private rotationHandles: Map<string, MapButton> = new Map();
   private tokenResizeUI: TokenResizeUI | undefined; // Reference to resize UI for getting temporary sizes
   
-  // Handle appearance - matching status badge style
-  private readonly HANDLE_SIZE = 20; // Same as status badges
-  private readonly HANDLE_DISTANCE = 0; // Place on token edge like status badges
-  
+  private readonly readout = new HeightChip();
+  /** Where a token's handles are drawn: above every token, in a container that stands where the token does; in its own group until told. */
+  public hostOf: (tokenId: string, group: Container) => Container = (_, group) => group;
+
   // Rotation state
   private isRotating: boolean = false;
   private hiddenDuringResize: Set<string> = new Set(); // Track which tokens are hidden during resize
@@ -37,31 +37,22 @@ export class TokenRotationUI {
   private hasRotated: boolean = false; // Track if any rotation occurred
   private temporaryRotations: Record<string, number> = {}; // Track temp rotations during drag
   
-  // Icon textures
-  private iconTextures: Map<string, Texture> = new Map();
-  private texturesInitialized: boolean = false;
-  
   constructor(viewport: Viewport, store: StoreApi<ViewAtlasState>) {
     this.viewport = viewport;
     this.store = store;
     
-    // Initialize icon textures
-    this.initializeTextures().catch(err => {
-      console.error('[TokenRotationUI] Failed to initialize textures:', err);
-    });
-    
     // Listen for rotation events to update handle positions
-    window.addEventListener('atlas-tokens-rotation-update', this.onRotationUpdate);
-    window.addEventListener('atlas-tokens-drag-update', this.onTokenDragUpdate);
-    window.addEventListener('atlas-token-size-changing', this.onTokenSizeChanging);
+    window.addEventListener(TOKENS_ROTATION_UPDATE, this.onRotationUpdate);
+    window.addEventListener(TOKENS_DRAG_UPDATE, this.onTokenDragUpdate);
+    window.addEventListener(TOKEN_SIZE_CHANGING, this.onTokenSizeChanging);
     
     // Listen for resize events to hide/show handles
-    window.addEventListener('atlas-token-resize-started', this.onResizeStarted);
-    window.addEventListener('atlas-token-resize-ended', this.onResizeEnded);
+    window.addEventListener(TOKEN_RESIZE_STARTED, this.onResizeStarted);
+    window.addEventListener(TOKEN_RESIZE_ENDED, this.onResizeEnded);
 
     // A turn without the handle (Shift and a drag on the token) hides it
-    window.addEventListener('atlas-token-rotation-started', this.onTurnStarted);
-    window.addEventListener('atlas-token-rotation-ended', this.onTurnEnded);
+    window.addEventListener(TOKEN_TURN_STARTED, this.onTurnStarted);
+    window.addEventListener(TOKEN_TURN_ENDED, this.onTurnEnded);
   }
   
   /**
@@ -83,17 +74,6 @@ export class TokenRotationUI {
   }
   
   /**
-   * Initialize icon textures
-   */
-  private async initializeTextures(): Promise<void> {
-    if (this.texturesInitialized) return;
-    for (const theme of ['light', 'dark'] as const) {
-      this.iconTextures.set(`rotate-${theme}`, await rotateIconTexture(theme === 'dark'));
-    }
-    this.texturesInitialized = true;
-  }
-  
-  /**
    * Show rotation handles for selected tokens
    */
   public showHandles(tokenIds: string[], tokenContainers?: Record<string, Container>): void {
@@ -111,11 +91,12 @@ export class TokenRotationUI {
       if (!token) continue;
       
       // Get the token container if provided
-      const tokenContainer = tokenContainers?.[tokenId];
-      if (!tokenContainer) {
+      const group = tokenContainers?.[tokenId];
+      if (!group) {
         console.warn(`[TokenRotationUI] No token container found for ${tokenId}`);
         continue;
       }
+      const tokenContainer = this.hostOf(tokenId, group);
       
       // Skip if this token is hidden during resize
       if (this.hiddenDuringResize.has(tokenId)) {
@@ -142,6 +123,7 @@ export class TokenRotationUI {
    * Hide all rotation handles
    */
   public hideAllHandles(): void {
+    this.readout.view.removeFromParent();
     for (const [, handle] of this.rotationHandles) {
       if (handle.parent) {
         handle.parent.removeChild(handle);
@@ -168,8 +150,6 @@ export class TokenRotationUI {
       // Calculate token ring center radius (must match SpriteFactory.createTokenRing)
       const gridStrokeWidth = computeTokenStrokeWidth(gridSize);
       const spriteSize = computeTokenPixelSize(gridSize, tokenSize);
-      // The handle keeps its proportions to the token, including while it is being resized
-      handle.scale.set(tokenUIScale(spriteSize));
       const ringScale = this.store.getState().tokenSettings?.tokenRingSize ?? 1;
       const ringTokenSize = spriteSize * ringScale;
       const ringCenterRadius = getTokenRingCenterRadius(ringTokenSize, gridStrokeWidth, ringScale);
@@ -179,56 +159,39 @@ export class TokenRotationUI {
       const tempRotation = this.temporaryRotations[tokenId];
       const dragDelta = tempRotation === undefined ? 0 : tempRotation - (this.initialRotations[tokenId] ?? 0);
       const angleRad = (dragDelta - 90) * Math.PI / 180;
-      const distance = ringCenterRadius;
+      const { scale, radius: distance } = tokenHandlePlace(spriteSize, ringCenterRadius, this.viewport.scale.x, token.conditions?.length ?? 0);
+      handle.scale.set(scale);
       
       // Since handle is a child of token container, use relative position (0,0 is token center)
       const handleX = Math.cos(angleRad) * distance;
       const handleY = Math.sin(angleRad) * distance;
       
       handle.position.set(handleX, handleY);
+      this.showReadout(handle.parent, tempRotation, ringCenterRadius, handleY > 0);
     }
   }
   
-  /**
-   * Create a rotation handle graphic
-   */
-  private createRotationHandle(): TokenHandleContainer {
-    // Get theme colors - matching status badges
-    const isDarkMode = isDarkTheme();
-    const bg = new Graphics();
-    const handle: TokenHandleContainer = Object.assign(new Container({ label: TOKEN_HANDLE_LABEL }), { bg, isDarkMode });
-    handle.eventMode = 'static';
-    handle.interactive = true;
-    handle.cursor = 'grab';
-    const radius = this.HANDLE_SIZE / 2;
-    // Precise for a mouse, so the handle never blocks its token; a finger reaches further where the token is not nearer
-    handle.hitArea = new HandleHitArea(handle, radius, TOKEN_HANDLE_LABEL);
+  /** The way the drag has turned the token, in degrees, on the side of it the handle is not; nothing without a drag. */
+  private showReadout(token: Container | null, rotation: number | undefined, ringRadius: number, handleBelow: boolean): void {
+    const shown = token !== null && rotation !== undefined;
+    this.readout.write(shown ? `${Math.round(rotation)}\u00b0` : '');
+    this.readout.view.visible = shown;
+    if (!shown) return;
+    token.addChild(this.readout.view);
+    this.readout.view.zIndex = 1000;
+    if (handleBelow) this.readout.place(ringRadius, 1 / this.viewport.scale.x, 0);
+    else this.readout.placeUnder(ringRadius, 1 / this.viewport.scale.x, 0);
+  }
 
-    paintRotateHandle(bg, radius, false);
-    handle.addChild(bg);
-    
-    // Add icon if texture is available
-    const iconKey = `rotate-${isDarkMode ? 'dark' : 'light'}`;
-    const iconTexture = this.iconTextures.get(iconKey);
-    
-    if (iconTexture) {
-      const iconSprite = new Sprite(iconTexture);
-      iconSprite.anchor.set(0.5);
-      const canvasSize = iconTexture.width;
-      iconSprite.scale.set(this.HANDLE_SIZE * ROTATE_ICON_SHARE / canvasSize);
-      iconSprite.position.set(0, 0);
-      handle.addChild(iconSprite);
-    }
-    
-    handle.on('pointerover', () => paintRotateHandle(bg, radius, true));
-    handle.on('pointerout', () => {
-      if (!this.isRotating) paintRotateHandle(bg, radius, false);
-    });
-    
+  private createRotationHandle(): MapButton {
+    // It stays forward while it turns its token, wherever the pointer goes
+    const handle = createTokenHandle('rotate', 'grab', () => this.isRotating);
+
     // Add rotation interaction
     handle.on('pointerdown', (e) => {
       e.stopPropagation();
       this.startRotation(e);
+      handle.setHeld(true);
     });
     
     return handle;
@@ -273,7 +236,7 @@ export class TokenRotationUI {
     this.rotationStartAngle = Math.atan2(worldPos.y - centerY, worldPos.x - centerX);
     
     // Hide other UI elements during rotation
-    window.dispatchEvent(new CustomEvent('atlas-token-rotation-started', {
+    window.dispatchEvent(new CustomEvent(TOKEN_TURN_STARTED, {
       detail: { tokenIds: this.rotatingTokenIds }
     }));
     
@@ -297,7 +260,7 @@ export class TokenRotationUI {
     this.hasRotated = false;
     this.onRotationEnd(e);
     // Drawn again without the turn the drag showed
-    window.dispatchEvent(new CustomEvent('atlas-tokens-rotation-update', { detail: { tokenIds } }));
+    window.dispatchEvent(new CustomEvent(TOKENS_ROTATION_UPDATE, { detail: { tokenIds } }));
   };
   
   /**
@@ -363,7 +326,7 @@ export class TokenRotationUI {
       
       // Trigger a re-render of tokens to show the rotation
       // We'll emit an event that the TokenRenderer can listen to
-      window.dispatchEvent(new CustomEvent('atlas-tokens-rotation-update', { 
+      window.dispatchEvent(new CustomEvent(TOKENS_ROTATION_UPDATE, { 
         detail: { tokenIds: updates.map(u => u.id) } 
       }));
     }
@@ -423,7 +386,7 @@ export class TokenRotationUI {
     this.updateHandlePositions();
 
     // Show other UI elements again after rotation completes
-    window.dispatchEvent(new CustomEvent('atlas-token-rotation-ended', {
+    window.dispatchEvent(new CustomEvent(TOKEN_TURN_ENDED, {
       detail: { tokenIds: rotatedTokenIds }
     }));
     
@@ -431,7 +394,8 @@ export class TokenRotationUI {
     this.viewport.cursor = 'default';
     for (const handle of this.rotationHandles.values()) {
       handle.cursor = 'grab';
-      paintRotateHandle(handle.bg, this.HANDLE_SIZE / 2, false);
+      handle.setEmphasised(false);
+      handle.setHeld(false);
     }
     
     // Remove event listeners
@@ -522,20 +486,9 @@ export class TokenRotationUI {
     // TokenRenderer will handle re-showing handles through its rotation ended event listener
   };
   
-  /**
-   * Update handle theme when theme changes
-   */
+  /** Paints the handles in the theme's colours. */
   public updateTheme(): void {
-    // Re-create all handles with new theme — must pass token containers
-    const tokenIds = Array.from(this.rotationHandles.keys());
-    if (tokenIds.length > 0) {
-      const containers: Record<string, Container> = {};
-      for (const id of tokenIds) {
-        const c = findTokenGroup(this.viewport, id);
-        if (c) containers[id] = c;
-      }
-      this.showHandles(tokenIds, containers);
-    }
+    for (const handle of this.rotationHandles.values()) handle.paint();
   }
   
   public getHandles(): Container[] {
@@ -547,26 +500,19 @@ export class TokenRotationUI {
    */
   public destroy(): void {
     this.hideAllHandles();
+    this.readout.destroy();
     
     // Clear state
     this.hiddenDuringResize.clear();
     
     // Remove event listeners
-    window.removeEventListener('atlas-tokens-rotation-update', this.onRotationUpdate);
-    window.removeEventListener('atlas-tokens-drag-update', this.onTokenDragUpdate);
-    window.removeEventListener('atlas-token-size-changing', this.onTokenSizeChanging);
-    window.removeEventListener('atlas-token-resize-started', this.onResizeStarted);
-    window.removeEventListener('atlas-token-resize-ended', this.onResizeEnded);
-    window.removeEventListener('atlas-token-rotation-started', this.onTurnStarted);
-    window.removeEventListener('atlas-token-rotation-ended', this.onTurnEnded);
-    
-    // Destroy textures
-    for (const texture of this.iconTextures.values()) {
-      if (texture && !texture.destroyed) {
-        texture.destroy(true);
-      }
-    }
-    this.iconTextures.clear();
+    window.removeEventListener(TOKENS_ROTATION_UPDATE, this.onRotationUpdate);
+    window.removeEventListener(TOKENS_DRAG_UPDATE, this.onTokenDragUpdate);
+    window.removeEventListener(TOKEN_SIZE_CHANGING, this.onTokenSizeChanging);
+    window.removeEventListener(TOKEN_RESIZE_STARTED, this.onResizeStarted);
+    window.removeEventListener(TOKEN_RESIZE_ENDED, this.onResizeEnded);
+    window.removeEventListener(TOKEN_TURN_STARTED, this.onTurnStarted);
+    window.removeEventListener(TOKEN_TURN_ENDED, this.onTurnEnded);
     
     // No container to destroy anymore since handles are children of token containers
   }

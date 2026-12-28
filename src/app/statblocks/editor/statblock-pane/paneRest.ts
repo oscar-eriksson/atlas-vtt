@@ -4,6 +4,7 @@ import type { RecoveryButton } from '../../../recovery/recoveryTypes';
 import { restOffers, type RestOffer } from '../../../recovery/restOffer';
 import type { RestChoices, RestRoller } from '../../../recovery/restTypes';
 import type { AllyRests, CounterWriter } from '../../../recovery/restWrites';
+import { inRestTurn } from '../../../recovery/restTurn';
 import { takeRest } from '../../../recovery/takeRest';
 import { rollStatblockDice, type OffMapRolls } from '../../../services/statblockRolls';
 import { showNotice } from '../../../ui/notice';
@@ -13,7 +14,7 @@ import type { PaneRecovery } from './usePaneRecovery';
 /** Rolls a rest's formula as a roll of the statblock, named by its label ("HP (Long rest)"), where Atlas shows the statblock's rolls. */
 function paneRoller(pane: PaneEditController, recovery: PaneRecovery, offMap: OffMapRolls | null): RestRoller {
   return (formula, label) => {
-    const result = rollStatblockDice(pane.app, formula, { statblockPath: pane.notePath, tokenName: recovery.character.name, abilityName: label }, offMap);
+    const result = rollStatblockDice(pane.app, formula, { statblockPath: recovery.notePath, tokenName: recovery.character.name, abilityName: label }, offMap);
     return result && { formula, total: result.total };
   };
 }
@@ -29,7 +30,7 @@ function paneCounterWriter(pane: PaneEditController): CounterWriter {
 /** The character as it rests now, with the note's values as the pane holds them. */
 export function restNow(pane: PaneEditController, recovery: PaneRecovery): CharacterRest {
   const { character, templateId, template } = recovery;
-  return characterRestOf(pane.app, character, { notePath: pane.notePath, templateId, template, record: pane.record });
+  return characterRestOf(pane.app, character, { notePath: recovery.notePath, templateId, template, record: pane.record });
 }
 
 /** `button` as the character can take it now; null where it cannot. */
@@ -49,7 +50,7 @@ export interface PaneRestContext {
  * characters an action was taken for through `allies`, and says what the rest did in a notice.
  */
 export async function takePaneRest({ pane, recovery, offMap }: PaneRestContext, buttonId: string, choices: RestChoices, allies?: AllyRests): Promise<void> {
-  const taken = await takeRest(pane.app, restNow(pane, recovery), buttonId, choices, paneRoller(pane, recovery, offMap), paneCounterWriter(pane), allies);
+  const taken = await inRestTurn(pane.app, () => takeRest(pane.app, restNow(pane, recovery), buttonId, choices, paneRoller(pane, recovery, offMap), paneCounterWriter(pane), allies));
   if (!taken) return;
   const { text } = taken.summary;
   showNotice(taken.problem === null ? text : `${text}\n${t('rest.failed', { problem: taken.problem })}`);

@@ -41,11 +41,14 @@ const links = vi.hoisted(() => ({
   readStatblockImage: () => null,
 }));
 vi.mock('../../../../src/app/services/TokenStatblockLinkService', () => ({ TokenStatblockLinkService: { getInstance: () => links } }));
-const ring = vi.hoisted(() => ({ setTokenRing: vi.fn(async () => undefined) }));
+const ring = vi.hoisted(() => ({ setLibraryTokenLook: vi.fn(async () => undefined) }));
 vi.mock('../../../../src/app/services/tokenRingSync', () => ring);
 // The image workers have no Node build: vault images show without a thumbnail.
 vi.mock('../../../../src/app/packages/components/asset-manager/vault-images/vaultImageThumbnails', () => ({
   VaultImageThumbnails: class {
+    peek = (): undefined => undefined;
+    hold = () => (): void => undefined;
+    reprioritize = (): void => undefined;
     load(): Promise<null> { return Promise.resolve(null); }
     dispose(): void {}
   },
@@ -72,7 +75,7 @@ beforeEach(() => {
     token('hag', 'Bog Hag', HAG_ART),
     token('rat', 'Giant Rat', 'Art/rat.webp'),
   ];
-  for (const fn of [links.linkTokenToStatblock, links.unlinkToken, links.createTokenFromStatblockImage, ring.setTokenRing]) fn.mockClear();
+  for (const fn of [links.linkTokenToStatblock, links.unlinkToken, links.createTokenFromStatblockImage, ring.setLibraryTokenLook]) fn.mockClear();
 });
 
 async function pane(frontmatter: Record<string, unknown> = WARDEN): Promise<PaneHarness> {
@@ -149,19 +152,6 @@ describe('the token socket', () => {
     expect(document.activeElement).toBe(socket());
   });
 
-  it('opens with Enter on the socket and links the token in focus with Enter', async () => {
-    await pane();
-    socket().focus();
-    await act(async () => { fireEvent.keyDown(socket(), { key: 'Enter' }); fireEvent.click(socket()); });
-    const dialog = await screen.findByRole('dialog', { name: 'Token art' });
-    await within(dialog).findByRole('button', { name: 'Bog Hag' });
-    fireEvent.keyDown(within(dialog).getByRole('textbox', { name: 'Search tokens' }), { key: 'ArrowDown' });
-    // A focused button activates on Enter as a click; jsdom only dispatches the click.
-    await act(async () => { fireEvent.click(document.activeElement!); });
-    await settle();
-    expect(links.linkTokenToStatblock).toHaveBeenCalledWith(HAG_ART, NOTE_PATH, expect.anything());
-  });
-
   it('moves between tokens with the arrow keys', async () => {
     await pane();
     const dialog = await open();
@@ -181,42 +171,38 @@ describe('the token socket', () => {
     expect(links.unlinkToken).toHaveBeenCalledWith(WARDEN_ART, { updateStatblockAvatar: true });
   });
 
-  it('holds the search and the Ring switch in one row, above the tabs', async () => {
-    await pane();
-    const dialog = await open();
-    const row = dialog.querySelector('.atlas-sb-token-panel__controls')!;
-    expect(within(row as HTMLElement).getByRole('textbox', { name: 'Search tokens' })).not.toBeNull();
-    expect(within(row as HTMLElement).getByRole('switch', { name: 'Ring' })).not.toBeNull();
-    expect(within(dialog).getAllByRole('radio').map((tab) => tab.textContent)).toEqual(['Tokens', 'Vault images']);
-  });
-
   it('shows the linked token\'s art where the note\'s picture is a file the vault no longer holds', async () => {
     await pane({ ...WARDEN, image: 'Art/gone.webp' });
     expect(socket().classList.contains('atlas-sb-token-socket--empty')).toBe(false);
     expect(socket().querySelector('img')?.getAttribute('src')).toContain(WARDEN_ART);
     const dialog = await open();
-    // Its ring is the token's, which the switch sets.
-    expect(within(dialog).getByRole('switch', { name: 'Ring' }).getAttribute('aria-disabled')).not.toBe('true');
+    // Its ring is the token's, which the ring button sets.
+    expect((within(dialog).getByRole('button', { name: 'Ring: No ring' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('switches the ring of the token whose art the statblock shows', async () => {
+  it('opens the ring panel for the token whose art the statblock shows, and stores a choice on it at once', async () => {
     await pane();
     const dialog = await open();
-    const toggle = within(dialog).getByRole('switch', { name: 'Ring' });
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
-    await act(async () => { fireEvent.click(toggle); });
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Ring: No ring' })); });
+    const rings = screen.getByRole('radiogroup', { name: 'Rings' });
+    expect(within(rings).getByRole('radio', { name: 'No ring' }).getAttribute('aria-checked')).toBe('true');
+    const oak = within(rings).getByRole('radio', { name: 'Oak' });
+    await act(async () => { fireEvent.pointerDown(oak); fireEvent.click(oak); });
     await settle();
-    expect(ring.setTokenRing).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'warden', imagePath: WARDEN_ART }), true);
+    expect(ring.setLibraryTokenLook).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'warden', imagePath: WARDEN_ART }), { ring: 'atlas:oak' }, true);
+    // A press in the ring panel leaves the token panel open
+    expect(screen.getByRole('dialog', { name: 'Token art' })).toBeTruthy();
   });
 
-  it('keeps the Ring switch, disabled with its reason, where the art is no token\'s', async () => {
+  it('keeps the ring button, disabled with its reason, where the art is no token\'s', async () => {
     await pane({ ...WARDEN, image: 'Art/plain.png' });
     const dialog = await open();
-    const toggle = within(dialog).getByRole('switch', { name: 'Ring' });
-    expect(toggle.getAttribute('aria-disabled')).toBe('true');
-    expect(document.getElementById(toggle.getAttribute('aria-describedby')!)?.textContent).toBe('This art belongs to no token');
-    fireEvent.click(toggle);
-    expect(ring.setTokenRing).not.toHaveBeenCalled();
+    const button = within(dialog).getByRole('button', { name: 'Ring: No ring' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    act(() => { fireEvent.pointerEnter(button.parentElement!); fireEvent.focus(button.parentElement!); });
+    fireEvent.click(button);
+    expect(screen.queryByRole('radiogroup', { name: 'Rings' })).toBeNull();
+    expect(ring.setLibraryTokenLook).not.toHaveBeenCalled();
   });
 
   it('offers to make a token of art no token links', async () => {

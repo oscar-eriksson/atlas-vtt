@@ -20,7 +20,6 @@ export interface TemplateDiceDialogProps {
   diceSetId: string | null;
   /** The collection the editor works for, whose dice the template rolls without a set of its own. */
   collectionId: string | null;
-  readOnly: boolean;
   onPick: (id: string | null) => void;
   onClose: () => void;
 }
@@ -35,14 +34,14 @@ function collectionChoice(set: DiceSet, collectionId: string | null): DiceSetCho
 }
 
 /**
- * Dice rolls… from the capsule's ⋯: which dice a bare bonus ("+6") of the
+ * Dice rolls from the capsule's ⋯: which dice a bare bonus ("+6") of the
  * template's statblocks rolls with. The collection's dice by default, shown
  * as they are now, or a set from the vault's library; a pick is one undo step.
  * The dice lab opens over the dialog, so a set can be made or changed and
  * picked without leaving the template.
  */
 export function TemplateDiceDialog(props: TemplateDiceDialogProps): React.JSX.Element {
-  const { app, anchor, diceSetId, collectionId, readOnly, onPick, onClose } = props;
+  const { app, anchor, diceSetId, collectionId, onPick, onClose } = props;
   const diceSets = useDiceSets(app);
   const [lab, setLab] = useState(false);
   const doneRef = useRef<HTMLButtonElement>(null);
@@ -71,7 +70,7 @@ export function TemplateDiceDialog(props: TemplateDiceDialogProps): React.JSX.El
           <span>{t('templateEditor.dice.intro')}</span>
           <InfoMark label={t('templateEditor.dice.written')} />
         </p>
-        <DiceSetPicker choices={choices} value={picked} leading={1} disabled={readOnly} label={t('templateEditor.dice.title')}
+        <DiceSetPicker choices={choices} value={picked} leading={1} label={t('templateEditor.dice.title')}
           onPick={(id) => onPick(id === COLLECTION ? null : id)} />
       </div>
     </EditorDialog>

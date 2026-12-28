@@ -1,9 +1,10 @@
 import type { App } from 'obsidian';
+import type { CollectionSettings } from '../types/collectionSettingsTypes';
 import { AssetService, Asset } from './AssetService';
 import { isPersistedMapEnvelope } from './MapPersistence';
 import { normalizeImagePath } from '../utils/pathUtils';
 import { moveSceneThumbnail } from './sceneThumbnailFile';
-import { movedFolderPathOf, movedPathOf, rewriteMapReferences, type MovedPath, type PathMove } from './renamedPaths';
+import { followLook, movedFolderPathOf, movedPathOf, rewriteMapReferences, type MovedPath, type PathMove } from './renamedPaths';
 import { SceneSnapshotService } from '../snapshots/SceneSnapshotService';
 import { allSnapshotFiles, hiddenSnapshotFiles } from '../snapshots/sceneSnapshotFolders';
 import { STATBLOCK_IMAGE_KEYS } from './statblockImageKeys';
@@ -14,6 +15,7 @@ import { workSlices } from '../utils/workSlices';
 import { mayNameMoves } from './movedPathNeedles';
 import { followMapMemories } from '../campaigns/exploredFolders';
 import { isScenePath } from '../utils/sceneFiles';
+import { REFRESH_ASSETS } from './assetEvents';
 
 /**
  * Propagates file path changes (renames/moves) across all storage layers:
@@ -65,7 +67,7 @@ export class FileReferenceService {
     const assetService = AssetService.getInstance(this.app);
     await assetService.initialize();
     if (await assetService.followCollectionFolderRename(oldPath, newPath)) {
-      this.app.workspace.trigger('atlas-vtt:refresh-assets');
+      this.app.workspace.trigger(REFRESH_ASSETS);
     }
   }
 
@@ -96,6 +98,7 @@ export class FileReferenceService {
         case 'token':
           changed = follow(asset, 'imagePath') || changed;
           changed = follow(asset, 'statblockPath') || changed;
+          changed = followLook(asset, moved) || changed;
           break;
         case 'encounter':
         case 'player':
@@ -103,6 +106,8 @@ export class FileReferenceService {
             for (const token of list ?? []) {
               changed = follow(token, 'imagePath') || changed;
               changed = follow(token, 'statblockPath') || changed;
+              // An encounter carries the look its tokens showed on the map they were saved from.
+              if ('state' in token && token.state) changed = followLook(token.state, moved) || changed;
             }
           }
           break;
@@ -183,16 +188,19 @@ export class FileReferenceService {
   }
 
   // ---------------------------------------------------------------------------
-  /** Collections keep rolling on a loot base or a table note after it is renamed or moved. */
+  /** Collections keep their loot bases, ability bases and table notes after one is renamed or moved. */
   private async updateRandomTableSources(moved: MovedPath): Promise<void> {
     const assetService = AssetService.getInstance(this.app);
     for (const collection of await assetService.getCollections()) {
-      const { lootBases } = collection.settings;
-      const basesMoved = lootBases?.some((path) => moved(path) !== null) ?? false;
+      const movedBases = (key: 'lootBases' | 'abilityBases'): Pick<CollectionSettings, typeof key> => {
+        const bases = collection.settings[key];
+        return bases?.some((path) => moved(path) !== null) ? { [key]: bases.map((path) => moved(path) ?? path) } : {};
+      };
+      const bases = { ...movedBases('lootBases'), ...movedBases('abilityBases') };
       const randomTables = withMovedTableNotes(collection.settings, moved);
-      if (!basesMoved && !randomTables) continue;
+      if (Object.keys(bases).length === 0 && !randomTables) continue;
       await assetService.updateCollectionSettings(collection.id, {
-        ...(basesMoved && lootBases && { lootBases: lootBases.map((path) => moved(path) ?? path) }),
+        ...bases,
         ...(randomTables && { randomTables }),
       });
     }

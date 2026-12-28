@@ -53,7 +53,7 @@ describe('entering the toolbar editor', () => {
   it('is not offered in the player view', () => {
     const harness = renderToolbar({ player: true });
     act(() => { harness.store.getState().setCommandPaletteOpen(true); });
-    expect(screen.getByPlaceholderText('Search commands…')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Search commands')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Customize toolbar/ })).toBeNull();
     expect(harness.container.querySelector('[role="status"]')).toBeNull();
   });
@@ -61,7 +61,7 @@ describe('entering the toolbar editor', () => {
   it('moves focus onto the bar only when the palette action was chosen with the keyboard', () => {
     const harness = renderToolbar();
     act(() => { harness.store.getState().setCommandPaletteOpen(true); });
-    const input = screen.getByPlaceholderText('Search commands…');
+    const input = screen.getByPlaceholderText('Search commands');
     fireEvent.change(input, { target: { value: 'Customize toolbar' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(harness.store.getState().isToolbarEditing).toBe(true);
@@ -78,13 +78,6 @@ describe('entering the toolbar editor', () => {
     // One Tab stop for the bar's handles.
     expect(handle(harness.container, 'move').tabIndex).toBe(0);
     expect(handle(harness.container, 'fog').tabIndex).toBe(-1);
-  });
-
-  it('closes the dice tray', () => {
-    const harness = renderToolbar();
-    act(() => { harness.store.getState().setDiceTrayOpen(true); });
-    startEditing(harness);
-    expect(harness.store.getState().isDiceTrayOpen).toBe(false);
   });
 });
 

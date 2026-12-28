@@ -1,17 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, renderHook, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { MotionGlobalConfig } from 'framer-motion';
-import type { App } from 'obsidian';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StatblockTemplate, TemplateBlock, TemplateField } from '../../../../src/app/statblocks/model/templateTypes';
-import { withOnlinePlay } from '../../../mocks/experimentalFeatures';
 import { FakeSession, sampleTemplate } from './editorKit';
 import { mountEditor, tileOptions } from './sidePanesKit';
 
 const flag = vi.hoisted(() => ({ on: false }));
-vi.mock('../../../../src/app/statblocks/editor/template-editor/options/usePlayersRow', async (original) => ({
-  ...await original<typeof import('../../../../src/app/statblocks/editor/template-editor/options/usePlayersRow')>(),
-  usePlayersRow: (): boolean => flag.on,
+vi.mock('../../../../src/app/account/tokenStore', async (original) => ({
+  ...await original<typeof import('../../../../src/app/account/tokenStore')>(),
+  onlinePlayAvailable: (): boolean => flag.on,
 }));
 
 beforeAll(() => {
@@ -74,6 +72,16 @@ describe('the Players row of a tile\'s Options', () => {
     expect(session.steps).toBe(steps + 1);
   });
 
+  it('says of a value players may change that one with a comment in it is only read', () => {
+    flag.on = true;
+    const { frame } = mountEditor(new FakeSession(richTemplate()));
+    fireEvent.click(frame('stat-ac1'));
+    const words = /only read a value with a %%comment%%/;
+    expect(within(tileOptions()).getByText(words)).toBeDefined();
+    choose(tileOptions(), 'Can see');
+    expect(within(tileOptions()).queryByText(words)).toBeNull();
+  });
+
   it('gives a Metric Options that set all its numbers at once', () => {
     flag.on = true;
     const session = new FakeSession(richTemplate());
@@ -82,14 +90,31 @@ describe('the Players row of a tile\'s Options', () => {
     choose(tileOptions(), 'Can see');
     expect(session.template.players).toEqual({ major: 'read', severe: 'read' });
   });
-});
 
-describe('whether the Players row shows', () => {
-  it('follows the GM\'s online play switch', async () => {
-    const { usePlayersRow } = await vi.importActual<typeof import('../../../../src/app/statblocks/editor/template-editor/options/usePlayersRow')>('../../../../src/app/statblocks/editor/template-editor/options/usePlayersRow');
-    const off = {} as App;
-    expect(renderHook(() => usePlayersRow(off)).result.current).toBe(false);
-    const on = withOnlinePlay({} as App);
-    expect(renderHook(() => usePlayersRow(on)).result.current).toBe(true);
+  it('puts a tile on the players\' Abilities page and back on their Sheet, storing only the exception', () => {
+    flag.on = true;
+    const session = new FakeSession(richTemplate());
+    const { frame } = mountEditor(session);
+    const page = (): HTMLElement => within(tileOptions()).getByRole('radiogroup', { name: 'Players\' page' });
+    const stored = (): unknown => session.template.layout.blocks.find((block) => block.id === 'metric01')?.playerPage;
+    fireEvent.click(frame('metric01'));
+    fireEvent.click(within(page()).getByRole('radio', { name: 'Abilities' }));
+    expect(stored()).toBe('abilities');
+    fireEvent.click(within(page()).getByRole('radio', { name: 'Sheet' }));
+    expect(stored()).toBeUndefined();
+  });
+
+  it('says that players miss a tile worked out from a value hidden from them, and names the value', () => {
+    flag.on = true;
+    const template = richTemplate();
+    const worked: TemplateBlock = { id: 'worked01', type: 'metric', heading: 'Danger', fields: ['major'], whenEmpty: 'fallback', fallback: '{severe}' };
+    const session = new FakeSession({ ...template, layout: { ...template.layout, blocks: [...template.layout.blocks, worked] } });
+    const { frame } = mountEditor(session);
+    fireEvent.click(frame('worked01'));
+    expect(tileOptions().textContent).not.toContain('Severe, which is hidden');
+    cleanup();
+    const hiding = new FakeSession({ ...session.template, players: { severe: 'hidden' } });
+    fireEvent.click(mountEditor(hiding).frame('worked01'));
+    expect(tileOptions().textContent).toContain('Players see this without the parts worked out from Severe, which is hidden from them.');
   });
 });

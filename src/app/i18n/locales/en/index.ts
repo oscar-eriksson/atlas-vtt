@@ -1,3 +1,6 @@
+import { inventory } from './inventory';
+import { noteTabs } from './noteTabs';
+import { playerNotes } from './playerNotes';
 import { align } from './align';
 import { atlasLinks } from './atlasLinks';
 import { am } from './am';
@@ -95,6 +98,7 @@ import { mapIcon } from './mapIcon';
 import { pinMenu } from './pinMenu';
 import { resource } from './resource';
 import { token } from './token';
+import { ringPanel } from './ringPanel';
 import { image } from './image';
 import { link } from './link';
 import { mapPreview } from './mapPreview';
@@ -121,7 +125,6 @@ import { migration } from './migration';
 import { wall } from './wall';
 import { sceneLight } from './sceneLight';
 import { graphics } from './graphics';
-import { experimental } from './experimental';
 import { vision } from './vision';
 import { videoMap } from './videoMap';
 import { uvttFloors } from './uvttFloors';
@@ -169,6 +172,9 @@ export const en = {
   ...importReview,
   ...initiative,
   ...initRules,
+  ...inventory,
+  ...noteTabs,
+  ...playerNotes,
   ...loot,
   ...tables,
   ...templateEditor,
@@ -224,10 +230,12 @@ export const en = {
   ...pinMenu,
   ...resource,
   ...token,
+  ...ringPanel,
   ...image,
   'index.unreadable': 'Atlas VTT could not read its asset index ({path}) and left it untouched. Restart Obsidian to try again.',
   'index.rebuilding': 'Atlas VTT could not read its asset index and is rebuilding it from your collection files. The unreadable file was kept as {path}.',
   'index.folderMoved': 'The Atlas folder was moved to "{path}". Atlas finds its library only in "{folder}" at the top of the vault: move the folder back there and your maps, scenes and tokens are back.',
+  'index.filesUnsaved': 'Atlas could not update {path} in your vault and will try again. Until then, your other devices do not get this change.',
   ...link,
   ...mapPreview,
   ...names,
@@ -253,7 +261,6 @@ export const en = {
   ...wall,
   ...sceneLight,
   ...graphics,
-  ...experimental,
   ...vision,
   ...videoMap,
   ...uvttFloors,

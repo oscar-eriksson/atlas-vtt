@@ -1,7 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { handledByAnotherControl } from '../../../keyboard/tooltipEscape';
 import { isModHeld } from '../../../keyboard/modKey';
+import { isElement } from '../../../utils/guards';
 import type { EntriesBlock, FieldValue, TemplateField } from '../../model/templateTypes';
+import type { RecoveryButton } from '../../../recovery/recoveryTypes';
 import type { NotePatch } from '../../notes/patchTypes';
 import { entryExtraTexts, entryName, entryText } from '../../values/entryValues';
 import { usePartDraft, useExtraDrafts } from './entryDraft';
@@ -10,6 +12,8 @@ import { typingCaret } from './entryFocus';
 import {
   entryList, entryPartPatches, entryWithPart, insertEntryPatch, type EntryPartKey, moveEntryToPatch, newEntry, removeEntryPatch, shownEntryIndexes,
 } from './entryPatches';
+import { isUsesPart, usesParts, usesTexts, withUsesTexts } from './entryUses';
+import { usePaneRecoveryContext } from './usePaneRecovery';
 import { singular } from '../../values/entryNoun';
 import { removedMessage } from './announcements';
 import { focusStaysIn } from './focusWithin';
@@ -39,6 +43,8 @@ export interface EntryInlineEditorProps {
  * ability is empty, and never reaches the one before); Alt+↑/↓ move it and Mod+D
  * duplicates it, each one write to the note that takes what is typed along.
  */
+const NO_BUTTONS: readonly RecoveryButton[] = [];
+
 /** What takes focus on a press inside an ability being edited: its inputs, its text and the controls of its parts. */
 const FOCUSABLE = 'input, textarea, button, select, [contenteditable], [tabindex], [role="option"]';
 
@@ -52,7 +58,8 @@ export function EntryInlineEditor({ block, field, editing }: EntryInlineEditorPr
   const item = editing.kind === 'edit' ? editing.item : null;
   const startName = item === null ? '' : entryName(item, shape) ?? '';
   const startText = item === null ? '' : entryText(item, shape) ?? '';
-  const startExtras = item === null ? {} : entryExtraTexts(item, shape);
+  const buttons = usePaneRecoveryContext()?.buttons ?? NO_BUTTONS;
+  const startExtras = item === null ? {} : { ...entryExtraTexts(item, shape), ...usesTexts(item, shape, buttons) };
   const nameDraft = usePartDraft(startName, item ?? {});
   const extraDrafts = useExtraDrafts();
   const [textStarted] = useState(startText);
@@ -82,16 +89,21 @@ export function EntryInlineEditor({ block, field, editing }: EntryInlineEditorPr
   const typed = (): { after: FieldValue; patches: NotePatch[] } => {
     const name = nameDraft.value;
     const text = textTyped();
-    if (editing.kind === 'new') return { after: newEntry(shape, name, text, extraDrafts.changed()), patches: [] };
+    if (editing.kind === 'new') return { after: withUsesTexts(newEntry(shape, name, text, extraDrafts.changed()), shape, buttons, extraDrafts.changed()), patches: [] };
     const base = written.current ?? { item: editing.item, name: startName, text: startText, extras: startExtras };
     const extras = Object.entries(extraDrafts.changed()).filter(([key, value]) => value !== (base.extras[key] ?? ''));
     if (name === base.name && text === base.text && extras.length === 0) return { after: base.item, patches: [] };
-    const parts: Array<[EntryPartKey, string]> = [['name', name], ...extras.map(([key, value]): [EntryPartKey, string] => [{ extra: key }, value]), ['text', text]];
+    const parts: Array<[EntryPartKey, string]> = [['name', name], ...extras.filter(([key]) => !isUsesPart(key)).map(([key, value]): [EntryPartKey, string] => [{ extra: key }, value]), ['text', text]];
     let after = base.item;
     const patches: NotePatch[] = [];
     for (const [part, value] of parts) {
       patches.push(...entryPartPatches(listKey(), editing.index, after, shape, part, value));
       after = entryWithPart(after, shape, part, value);
+    }
+    const counted = withUsesTexts(after, shape, buttons, Object.fromEntries(extras));
+    if (counted !== after) {
+      patches.push({ op: 'set', path: [listKey(), editing.index], base: after, next: counted });
+      after = counted;
     }
     return { after, patches };
   };
@@ -202,7 +214,7 @@ export function EntryInlineEditor({ block, field, editing }: EntryInlineEditorPr
     }
     const inText = event.target === textRef.current;
     const inName = event.target === nameRef.current;
-    const inPart = !inText && !inName && (event.target as Partial<Element>).hasAttribute?.(ENTRY_PART_CONTROL) === true;
+    const inPart = !inText && !inName && (event.target as { hasAttribute?: Element['hasAttribute'] } | null)?.hasAttribute?.(ENTRY_PART_CONTROL) === true;
     const step = event.altKey && editing.kind === 'edit' ? (event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0) : 0;
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -249,7 +261,7 @@ export function EntryInlineEditor({ block, field, editing }: EntryInlineEditorPr
   /** A press on a part of the ability that is no control (a part's label, a gap) keeps focus where it is: it would leave the ability and close it. */
   const keepFocusOnBareParts = (event: React.MouseEvent): void => {
     if (event.button !== 0) return;
-    if ((event.target as Partial<Element>).closest?.(FOCUSABLE) == null) event.preventDefault();
+    if (!isElement(event.target) || event.target.closest(FOCUSABLE) == null) event.preventDefault();
   };
 
   const onBlur = (event: React.FocusEvent): void => {
@@ -290,7 +302,7 @@ export function EntryInlineEditor({ block, field, editing }: EntryInlineEditorPr
         />
       </span>
       <EntryExtraInputs
-        extras={shape?.extras ?? []}
+        extras={[...(shape?.extras ?? []), ...usesParts(shape, buttons)]}
         textOf={(key) => extraDrafts.value(key, startExtras[key] ?? '')}
         onChange={extraDrafts.change}
       />

@@ -132,14 +132,14 @@ export const PREFERENCE_ACCESS = {
     write: value<object>(({ settings }, changes) => settings.setInitiativeLayout(changes)),
   },
   initiativeTurnOptions: {
-    store: 'synced', keys: ['initiativeBanner', 'initiativeMovesOnTurn'],
+    store: 'synced', keys: ['initiativeBanner', 'initiativeMovesOnTurn', 'initiativePlayersRoll'],
     read: ({ settings }) => settings.initiativeTurnOptions(),
     write: value<object>(({ settings }, changes) => settings.setInitiativeTurnOptions(changes)),
   },
   experimental: {
     store: 'synced', keys: ['experimental'],
-    read: ({ settings }) => settings.isExperimentalOn('onlinePlay'),
-    write: value<boolean>(({ settings }, on) => settings.setExperimental('onlinePlay', on)),
+    read: ({ settings }) => settings.isExperimentalOn('roomBucket'),
+    write: value<boolean>(({ settings }, on) => settings.setExperimental('roomBucket', on)),
   },
   toolbar: {
     store: 'synced', keys: ['toolbar'],

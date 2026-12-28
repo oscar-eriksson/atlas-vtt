@@ -1,5 +1,5 @@
 /**
- * "Start from a note…": the text of a note already in the vault becomes the
+ * "Start from a note": the text of a note already in the vault becomes the
  * text new statblocks of the template start with. It is copied, never
  * linked: the template's text stays its own, and the note stays the note.
  * Only what the note holds below its properties is taken, since every new
@@ -46,8 +46,7 @@ export async function startFromNote(app: App, session: TextSession, notePath: st
     });
     if (!replace) return false;
   }
-  const { path, readOnly } = session.getSnapshot();
-  if (readOnly) return false;
+  const { path } = session.getSnapshot();
   if (path === null) session.setDraftBody(text);
   else await replaceTemplateBody(app, path, text);
   return true;

@@ -20,7 +20,7 @@ const handout = new TFile('Art/handout.png');
 
 const app = {
   workspace: { getActiveViewOfType: () => null, getLeavesOfType: () => [], getActiveFile: () => null },
-  vault: { getAbstractFileByPath: (path: string) => (path === handout.path ? handout : null), readBinary: () => Promise.resolve(PNG.buffer), adapter: {} },
+  vault: { getFiles: () => [handout], getAbstractFileByPath: (path: string) => (path === handout.path ? handout : null), readBinary: () => Promise.resolve(PNG.buffer), adapter: {} },
   metadataCache: { getFirstLinkpathDest: (link: string) => (link === 'handout.png' ? handout : null) },
 } as unknown as App;
 

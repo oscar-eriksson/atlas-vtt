@@ -4,9 +4,11 @@ import { Texture, type Container, type EventSystem } from 'pixi.js';
 import { Viewport } from 'pixi-viewport';
 import { EventEmitter } from '../../src/app/utils/typedEmitter';
 import { PinRenderer } from '../../src/app/pixi/PinRenderer';
-import { readablePinEntry } from '../../src/app/pixi/pinReadableMenu';
+import { viewAudience } from '../helpers/viewAudience';
+import { lockedPinEntry, readablePinEntry } from '../../src/app/pixi/pinReadableMenu';
 import { createViewAtlasStore } from '../../src/app/storeFactory';
 import { getHistoryStore } from '../../src/app/stores/history';
+import type { NotePin } from '../../src/app/types';
 import { createInMemoryApp } from '../mocks/inMemoryVault';
 
 // jsdom has no 2D canvas, so pin glyphs cannot be rasterised here.
@@ -23,7 +25,7 @@ function setup(): { renderer: PinRenderer; store: ReturnType<typeof createViewAt
   const store = createViewAtlasStore(app, 'pin-readable-view');
   store.getState().setPersistenceEnabled(false);
   store.getState().setMapPath('maps/pins.atlasmap');
-  const renderer = new PinRenderer(viewport, new EventEmitter(), store);
+  const renderer = new PinRenderer(viewport, new EventEmitter(), store, viewAudience(store).audience);
   cleanup = () => {
     renderer.destroy();
     viewport.destroy();
@@ -83,5 +85,23 @@ describe('a pin players may read', () => {
     const { store } = setup();
     const id = store.getState().addNotePin(10, 20, 'atlas-vtt/collections/dungeon/encounters/Goblins');
     expect(readablePinEntry(store, store.getState().objects.pins[id]!)).toBeNull();
+  });
+
+  it('that opens a scene has three states: open, locked and hidden; one of a note, or hidden, offers no lock', () => {
+    const { store } = setup();
+    const id = store.getState().addNotePin(10, 20, 'scenes/Town.atlasmap');
+    const pin = (): NotePin => store.getState().objects.pins[id]!;
+    const press = (entry: ReturnType<typeof lockedPinEntry>): void => { if (entry?.type === 'item') void entry.onClick(); };
+    expect(lockedPinEntry(store, pin())).toMatchObject({ label: 'Locked for players', checked: false });
+    press(lockedPinEntry(store, pin()));
+    expect(pin().locked).toBe(true);
+    expect(readablePinEntry(store, pin())).toMatchObject({ checked: true });
+    press(readablePinEntry(store, pin()));
+    expect(lockedPinEntry(store, pin())).toBeNull();
+    press(readablePinEntry(store, pin()));
+    press(lockedPinEntry(store, pin()));
+    expect(pin()).not.toHaveProperty('locked');
+    const note = store.getState().addNotePin(30, 20, 'Keep.md');
+    expect(lockedPinEntry(store, store.getState().objects.pins[note]!)).toBeNull();
   });
 });

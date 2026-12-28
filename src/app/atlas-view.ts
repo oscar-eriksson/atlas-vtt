@@ -5,14 +5,17 @@ import { SceneOpenHistory } from './services/sceneOpenHistory';
 import { createViewAtlasStore, ViewAtlasStore } from './storeFactory';
 import { getHistoryStore, runUntracked, type HistoryState } from './stores/history';
 import { withoutExploredEdits } from './stores/exploredEditHistory';
+import { withoutTokens, withTokensChanged } from './stores/forgottenTokens';
 import { createTabMetaStore, type TabMetaStore } from './stores/tabMetaStore';
 import type { SceneTab } from './types/sceneTabTypes';
 import type AtlasVTTPlugin from '../../main';
 import { claimWorkspaceLeafFocus } from './utils/activeLeafGuard';
+import { refreshLeafTitle } from './utils/leafTitle';
 import { t } from './i18n';
 import { isScenePath } from './utils/sceneFiles';
 import { runInBackground } from './utils/backgroundTask';
-import { restoreLinkedSnapshot } from './links/openAtlasLink';
+import { focusLinkedPin, restoreLinkedSnapshot } from './links/openAtlasLink';
+import { pinIdOfSubpath } from './links/atlasLinkTargets';
 import type { ViewCamera } from './pixi/viewCamera';
 import type { PixiRendererOrchestrator } from './PixiRendererOrchestrator';
 import { showNotice } from './ui/notice';
@@ -26,6 +29,7 @@ import { followPresentedScene } from './services/PlayerWindowPresenter';
 import type { TableMode } from './tableMode/TableMode';
 import { viewTableMode } from './tableMode/viewTableMode';
 import { isRecord } from './utils/guards';
+import { createMapHotkeyScope } from './keyboard/mapHotkeyScope';
 
 export { ATLAS_VIEW_TYPE };
 
@@ -103,6 +107,7 @@ export class AtlasView extends FileView {
 
     // Create unique view ID
     this.viewId = `view-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+    this.scope = createMapHotkeyScope(this.app, this.viewId);
 
     // Create isolated store for this view with plugin reference for collection service
     // Pass isPlayerView flag during store creation to ensure it's set from the start
@@ -188,6 +193,11 @@ export class AtlasView extends FileView {
     const subpath = isRecord(state) && typeof state.subpath === 'string' ? state.subpath : null;
     const mapPath = this.file?.path;
     if (!subpath || !mapPath) return;
+    const pinId = pinIdOfSubpath(subpath);
+    if (pinId) {
+      runInBackground(focusLinkedPin(this.app, mapPath, pinId), `Opening a link to pin ${pinId} on ${mapPath}`);
+      return;
+    }
     runInBackground(restoreLinkedSnapshot(this.app, mapPath, subpath), `Opening a link to a snapshot of ${mapPath}`, t('snapshots.restoreFailed'));
   }
 
@@ -393,6 +403,18 @@ export class AtlasView extends FileView {
     this.app.workspace.requestSaveLayout();
   }
 
+  /**
+   * Opens scenes as tabs behind the one shown, each loaded when switched to; scenes already open stay as they are.
+   * @returns the scenes that got a tab
+   */
+  openInBackground(files: readonly TFile[]): TFile[] {
+    const tabs = this.tabMetaStore.getState();
+    const added = files.filter((file) => isScenePath(file.path) && !tabs.getTabByFilePath(file.path));
+    for (const file of added) tabs.addTab(file.path, file.basename, false);
+    if (added.length > 0) this.app.workspace.requestSaveLayout();
+    return added;
+  }
+
   /** Moves an open scene tab to another place in the bar; the order is saved with the workspace. */
   moveTab(tabId: string, toIndex: number): void {
     if (this.tabMetaStore.getState().moveTab(tabId, toIndex)) this.app.workspace.requestSaveLayout();
@@ -459,6 +481,18 @@ export class AtlasView extends FileView {
       pastStates: cached.pastStates,
       futureStates: cached.futureStates,
     });
+  }
+
+  /** Takes the tokens `goes` picks out of every history this view keeps, its scene's and its other tabs': they left for good. */
+  forgetTokens(goes: Parameters<typeof withoutTokens>[1]): void {
+    getHistoryStore(this.store)?.setState((history) => withoutTokens(history, goes));
+    for (const [tabId, kept] of this.temporalCache) this.temporalCache.set(tabId, withoutTokens(kept, goes));
+  }
+
+  /** Changes tokens in every history this view keeps as Atlas changed them outside the GM's steps (`withTokensChanged`). */
+  changeTokensInHistory(change: Parameters<typeof withTokensChanged>[1]): void {
+    getHistoryStore(this.store)?.setState((history) => withTokensChanged(history, change));
+    for (const [tabId, kept] of this.temporalCache) this.temporalCache.set(tabId, withTokensChanged(kept, change));
   }
 
   /** Save the current viewport position/zoom for a tab. */
@@ -536,6 +570,7 @@ export class AtlasView extends FileView {
     if (this.currentMapFilePath === oldPath) {
       this.currentMapFilePath = newPath;
       this.file = this.app.vault.getFileByPath(newPath);
+      refreshLeafTitle(this.leaf);
     }
   }
 
@@ -663,7 +698,9 @@ export class AtlasView extends FileView {
     }
 
     const mapService = this._serviceManager.getMapService();
-    return (await mapService.loadMapFromFile(rendererService, file, camera ?? null, level)) !== null;
+    const loaded = (await mapService.loadMapFromFile(rendererService, file, camera ?? null, level)) !== null;
+    if (loaded) refreshLeafTitle(this.leaf);
+    return loaded;
   }
 
   /** Remembers the scene the GM opened, for the dashboard's "Continue your adventure". Never fails the load. */

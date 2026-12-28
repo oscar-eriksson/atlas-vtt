@@ -1,11 +1,10 @@
 /**
  * Opening the template gallery outside a dialog of Atlas (the command "New
- * statblock template…"): for the collection named, else the default one. The
+ * statblock template"): for the collection named, else the default one. The
  * new template opens in the template editor unsaved; "Use for" gives it to the
  * role once it is saved.
  */
 
-import React from 'react';
 import type { App } from 'obsidian';
 import { AssetService } from '../../../services/AssetService';
 import { systemPresetsOf } from '../../../services/mapCollectionRules';
@@ -23,7 +22,7 @@ export function showTemplateGallery(gallery: HostedGallery): void {
   showHostedDialog(gallery.doc, 'atlas-te-gallery-host', (close) => <TemplateGallery key="gallery" {...gallery} onClose={close} />);
 }
 
-/** "New statblock template…": the gallery for a collection, whose new template opens in the template editor. */
+/** "New statblock template": the gallery for a collection, whose new template opens in the template editor. */
 export async function openTemplateGallery(app: App, collectionId: string | null = null): Promise<void> {
   const assets = AssetService.getInstance(app);
   const known = await assets.getCollections();

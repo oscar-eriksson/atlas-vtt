@@ -3,6 +3,8 @@ import { Loader2, Save } from 'lucide-react';
 import { Platform } from 'obsidian';
 import { Button } from '../../primitives/button';
 import { ProgressStatus } from '../../primitives/ProgressStatus';
+import { useProgressOf, type FrameProgress } from '../../primitives/frameProgress';
+import { Skeleton } from '../../primitives/Skeleton';
 import type { ProgressCount, ProgressTask } from '../../primitives/useLingeringTask';
 import type { CreatorMode } from './types';
 import { t } from '../../../../i18n';
@@ -11,11 +13,16 @@ interface TokenCreatorFooterProps {
   mode: CreatorMode;
   isEditing: boolean;
   count: number;
+  /** How many of the previews are still to be saved is not known yet. */
+  settling: boolean;
   saveError: string;
+  /** The last save stored fewer previews than it was given. */
+  saveFailed: boolean;
   /** Conversion of the images added last, while it runs. */
   optimization: ProgressCount | null;
-  /** Saving, while it runs. */
-  saving: ProgressCount | null;
+  saving: boolean;
+  /** How far saving is, once it has reported. */
+  progress: FrameProgress;
   canSubmit: boolean;
   /** The secondary action drops the images held here (a draft that closing would keep), so it reads Discard. */
   discards: boolean;
@@ -29,24 +36,24 @@ function savingLabel(mode: CreatorMode, isEditing: boolean): string {
 }
 
 /** Status, progress and actions of the token creator. */
-export function TokenCreatorFooter({ mode, isEditing, count, saveError, optimization, saving, canSubmit, discards, onCancel, onSubmit }: TokenCreatorFooterProps): React.JSX.Element {
-  const isSubmitting = saving !== null;
+export function TokenCreatorFooter({ mode, isEditing, count, settling, saveError, saveFailed, optimization, saving, progress, canSubmit, discards, onCancel, onSubmit }: TokenCreatorFooterProps): React.JSX.Element {
+  const steps = useProgressOf(progress);
   const task: ProgressTask | null = saving
-    ? { label: savingLabel(mode, isEditing), ...saving }
+    ? { label: savingLabel(mode, isEditing), ...(steps ?? { done: 0, total: count }) }
     : optimization ? { label: t('creator.optimizingImages'), ...optimization } : null;
   return (
     <footer className="atlas-token-creator__footer">
       <span className="atlas-token-creator__status">
-        <ProgressStatus task={task} failed={Boolean(saveError)}>
-          {saveError || (count === 0 ? t(`creator.${mode}.noneToCreate`) : t(`creator.${mode}.ready`, { count }))}
+        <ProgressStatus task={task} failed={saveFailed || Boolean(saveError)}>
+          {saveError || (settling ? <Skeleton shape="text" width="8em" live /> : count === 0 ? t(`creator.${mode}.noneToCreate`) : t(`creator.${mode}.ready`, { count }))}
         </ProgressStatus>
       </span>
       <div className="atlas-token-creator__actions">
-        <Button variant="outline" size="sm" onClick={() => { if (!isSubmitting) onCancel(); }}>{t(discards ? 'creator.discard' : 'common.cancel')}</Button>
+        <Button variant="outline" size="sm" onClick={() => { if (!saving) onCancel(); }}>{t(discards ? 'creator.discard' : 'common.cancel')}</Button>
         <Button variant="default" size="sm" onClick={onSubmit} disabled={!canSubmit}>
-          {isSubmitting ? <Loader2 className="atlas-spin" /> : <Save />}
-          <span>{isSubmitting ? t(isEditing ? 'creator.updating' : 'creator.creating') : t(isEditing ? 'creator.update' : 'creator.create')}</span>
-          {!isSubmitting && <kbd className="atlas-token-creator__kbd">{Platform.isMacOS ? '⌘' : 'Ctrl'}↵</kbd>}
+          {saving ? <Loader2 className="atlas-spin" /> : <Save />}
+          <span>{saving ? t(isEditing ? 'creator.updating' : 'creator.creating') : t(isEditing ? 'creator.update' : 'creator.create')}</span>
+          {!saving && <kbd className="atlas-token-creator__kbd"><span>{Platform.isMacOS ? '⌘' : 'Ctrl'}</span><span>↵</span></kbd>}
         </Button>
       </div>
     </footer>

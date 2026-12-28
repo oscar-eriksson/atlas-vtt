@@ -62,13 +62,12 @@ vi.mock('../../../../src/app/services/AssetService', async (importOriginal) => {
   };
   return { ...actual, AssetService: { getInstance: () => assets } };
 });
-vi.mock('../../../../src/app/react/hooks/useExperimentalFeature', () => ({ useExperimentalFeature: () => true }));
 vi.mock('../../../../src/app/recovery/takeRest', () => ({ takeRest }));
 vi.mock('../../../../src/app/recovery/characterRest', async () => {
   const { character } = await import('../../recovery/restFixtures');
   const resting = character({ resources: { hp: { current: 3, max: 20 }, hitDice: { current: 2, max: 4 } }, note: { con: 1 } });
   return {
-    characterRestOf: () => ({ character: resting, holds: [] }),
+    characterRestOf: () => ({ character: resting, definitions: [], holds: [] }),
     // Only Bram's note (of the other player characters) is a native statblock; Ghost's is not.
     characterRest: (_app: unknown, path: string) => {
       const id = allyNotes.get(path);
@@ -90,7 +89,7 @@ afterEach(() => {
 });
 
 async function openChooser(): Promise<{ harness: PaneHarness; dialog: HTMLElement }> {
-  vi.spyOn(TemplateLibrary.prototype, 'get').mockReturnValue({ template: { ...TEMPLATE, recovery: [DOWNTIME, LONG] }, name: 'PC', status: 'ok', builtIn: false, path: 'Templates/PC.atlastemplate' });
+  vi.spyOn(TemplateLibrary.prototype, 'get').mockReturnValue({ template: { ...TEMPLATE, recovery: [DOWNTIME, LONG] }, name: 'PC', builtIn: false, path: 'Templates/PC.atlastemplate' });
   const harness = await renderPane({ frontmatter: { statblock: true, 'atlas-template': TEMPLATE.id, name: 'Mira' } });
   apps.push(harness.app);
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Downtime' })); });

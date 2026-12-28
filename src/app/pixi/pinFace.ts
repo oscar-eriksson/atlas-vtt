@@ -3,12 +3,14 @@ import type { NotePin } from '../types';
 import { pinSize } from '../styles/designTokens';
 import { isPinLabelKind } from '../tools/pinLabels';
 import { pinName, showsPinName } from '../tools/pinNames';
+import { shownToPlayers } from '../tools/pinSharing';
 import { getPinIconDefinition, resolvePinIcon, type PinIconId } from '../types/pinIcons';
 import { isEncounterFolderLink } from '../links/atlasLinkTargets';
 import { canvasBadgeColors, isDarkTheme } from './utils/canvasBadgeColors';
 import { createReadableMark, createRollMark } from './pinBadgeMarks';
 import { PinNameLabel } from './pinNameLabel';
 import { PIN_DOT_BELOW } from './pinSizing';
+import { drawRaisedDisc } from './utils/uiParts';
 
 /** A pin as drawn: its view, the name under it where it shows one (not in the view: `PinNameLayer` holds it), and how it turns into a dot and back. */
 export interface DrawnPin {
@@ -45,8 +47,7 @@ export function drawPinFace(pin: NotePin, iconTexture: (icon: PinIconId) => Text
   const badgeRadius = pinSize.badgeRadius;
 
   const badge = new Graphics();
-  badge.circle(0, 0, badgeRadius).fill({ color: colors.background, alpha: 0.95 });
-  badge.circle(0, 0, badgeRadius).stroke({ width: 0.5, color: colors.stroke, alpha: isDarkMode ? 0.4 : 0.3 });
+  drawRaisedDisc(badge, badgeRadius, 'rest', 1);
   view.addChild(badge);
 
   // The glyph and marks, which a dot hides
@@ -79,7 +80,7 @@ export function drawPinFace(pin: NotePin, iconTexture: (icon: PinIconId) => Text
   }
   if (marks) {
     if (isEncounterFolderLink(pin.notePath)) full.addChild(createRollMark(badgeRadius, colors));
-    else if (pin.readable === true) full.addChild(createReadableMark(badgeRadius, colors));
+    else if (shownToPlayers(pin)) full.addChild(createReadableMark(badgeRadius, colors));
   }
 
   // The name stands in a layer of its own above the fog (`PinNameLayer`), placed like the pin

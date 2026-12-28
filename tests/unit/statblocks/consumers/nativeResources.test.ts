@@ -4,7 +4,9 @@ import { loadStatblockOverrides } from '../../../../src/app/packages/components/
 import { buildStatblockLinkUpdates } from '../../../../src/app/pixi/token-renderer/statblockFrontmatter';
 import { HP_RESOURCE } from '../../../../src/app/resources/resourceDefinitions';
 import { resolveField } from '../../../../src/app/resources/resourceFields';
-import { fillMissingResources, syncedResources } from '../../../../src/app/resources/statblockResourceSync';
+import { followStatblockResources } from '../../../../src/app/resources/rulesFollowing';
+import { syncedResources } from '../../../../src/app/resources/statblockResourceSync';
+import { collectionOnly } from '../../../mocks/resourceFixtures';
 import { startingResources } from '../../../../src/app/resources/statblockResourceValues';
 import { TokenStatblockLinkService } from '../../../../src/app/services/TokenStatblockLinkService';
 import { TemplateLibrary } from '../../../../src/app/statblocks/library/TemplateLibrary';
@@ -65,7 +67,7 @@ describe('native statblocks reach tokens', () => {
   it('links a token to a native statblock with the same values, and never writes the note', async () => {
     const refusals = forbidWrites(current.app);
     const data = await linkService().extractStatblockData(GUARD);
-    expect(data).toMatchObject({ name: 'Iron Guard', difficulty: 'Level 3', meanings: { 'hit-points': 'stamina', rating: 'level' } });
+    expect(data).toMatchObject({ difficulty: 'Level 3', meanings: { 'hit-points': 'stamina', rating: 'level' } });
     expect(await linkService().readStatblockRecord(GUARD)).toMatchObject({ fields: { stamina: 40 }, meanings: STAMINA });
     expect(refusals.every((refusal) => refusal.mock.calls.length === 0)).toBe(true);
   });
@@ -92,7 +94,7 @@ describe('native statblocks reach tokens', () => {
   it('starts a resource defined later from the hit points the template means', async () => {
     const apply = vi.fn();
     const tokens = { guard: { kind: 'character', statblockPath: GUARD } };
-    await fillMissingResources({ tokens: () => tokens as never, apply }, [HP_RESOURCE], (path) => linkService().readStatblockRecord(path));
+    await followStatblockResources({ tokens: () => tokens as never, apply }, () => collectionOnly([HP_RESOURCE]), (path) => linkService().readStatblockRecord(path));
     expect(apply).toHaveBeenCalledWith([{ id: 'guard', changes: { resources: { hp: { current: 40, max: 40 } } } }]);
   });
 

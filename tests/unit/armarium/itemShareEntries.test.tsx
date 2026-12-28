@@ -24,8 +24,8 @@ vi.mock('../../../src/app/statblocks/settings/useTemplateNoteCounts', () => ({ u
 const { itemShareEntries } = await import('../../../src/app/armarium/share/openItemShare');
 
 const app = {} as App;
-const SHARE = 'Share in the Armarium…';
-const EXPORT = 'Export…';
+const SHARE = 'Share in the Armarium';
+const EXPORT = 'Export';
 
 const labels = (entries: readonly ContextMenuEntry[]): (string | false)[] => entries.map((entry) => entry.type === 'item' && entry.label);
 
@@ -66,15 +66,15 @@ describe('an item\'s Armarium rows', () => {
 
   it('stands in the template editor\'s menu before Delete', () => {
     const entries = capsuleMenuEntries({ share: itemShareEntries(app, { kind: 'statblock-template', id: 'goblin-k2f9a1', name: 'Goblin' }), deleteTemplate: vi.fn() });
-    expect(labels(entries)).toEqual([SHARE, EXPORT, 'Delete template…']);
-    expect(labels(capsuleMenuEntries({}))).toEqual(['Delete template…']);
+    expect(labels(entries)).toEqual([SHARE, EXPORT, 'Delete template']);
+    expect(labels(capsuleMenuEntries({}))).toEqual(['Delete template']);
   });
 });
 
 describe('the entry points of item shares', () => {
   it('offers a vault template\'s row Share and Export, and a built-in\'s neither', async () => {
-    const own = { template: { id: 'goblin-k2f9a1' }, name: 'Goblin', status: 'ok', builtIn: false, path: 'atlas-vtt/statblock-templates/Goblin.atlastemplate' } as unknown as LibraryTemplate;
-    const builtIn = { template: { id: 'builtin:generic-creature' }, name: 'Creature', status: 'ok', builtIn: true, path: null } as unknown as LibraryTemplate;
+    const own = { template: { id: 'goblin-k2f9a1' }, name: 'Goblin', builtIn: false, path: 'atlas-vtt/statblock-templates/Goblin.atlastemplate' } as unknown as LibraryTemplate;
+    const builtIn = { template: { id: 'builtin:generic-creature' }, name: 'Creature', builtIn: true, path: null } as unknown as LibraryTemplate;
     render(
       <TemplateList
         app={app}

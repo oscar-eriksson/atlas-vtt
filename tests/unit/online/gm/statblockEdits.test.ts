@@ -181,7 +181,7 @@ describe('a player\'s edit of a value of their own statblock', () => {
     // The statblock: not native, a template not read as written, a sheet sent read-only, none sent.
     const { resolved } = note.inputs;
     if (!resolved) throw new Error('no note');
-    for (const status of ['missing', 'newer', 'auto'] as const) expect(checkFieldEdit({ ...note.inputs, resolved: { ...resolved, templateStatus: status } }, fine), status).toBeNull();
+    for (const status of ['missing', 'auto'] as const) expect(checkFieldEdit({ ...note.inputs, resolved: { ...resolved, templateStatus: status } }, fine), status).toBeNull();
     expect(checkFieldEdit({ ...note.inputs, resolved: { ...resolved, source: { kind: 'fs-frontmatter' } } }, fine)).toBeNull();
     const readOnly = statblockSheet({ resolved: { ...resolved, templateStatus: 'missing' }, definitions: [], resources: undefined });
     expect(checkFieldEdit({ ...note.inputs, sent: readOnly }, fine)).toBeNull();
@@ -222,7 +222,8 @@ describe('a player\'s edit of a value of their own statblock', () => {
 });
 
 const ability = (name: string, text: string, parts: AbilityInput['parts'] = {}): AbilityInput => ({ name, text, parts });
-const keysOf = (text: string, list = 'actions'): string[] => sheetItemKeys((propertiesOf(text)?.[list] ?? []) as SheetRaw[]);
+/** The keys the abilities of a note go by on its player's sheet. */
+const keysOf = (text: string, template = TEMPLATE): string[] => noteOf(text, template).inputs.sent?.abilities.flatMap(({ tabs }) => tabs).find(({ list }) => list === 'actions')?.entries.map(({ key }) => key) ?? [];
 /** The key the page gives an ability it added, from exactly what it expects the note to hold. */
 const predicted = (stored: SheetRaw): string => `${sheetBase(stored).split('~')[0] ?? ''}~0`;
 
@@ -250,9 +251,9 @@ describe('a player\'s edit of an ability list of their own statblock', () => {
     const own = noteOf(NOTE, template);
     const component = own.inputs.sent?.abilities.find((each) => each.tabs.some((tab) => tab.list === 'actions'));
     expect(component).toMatchObject({ nameKey: 'title', textKey: 'text' });
-    const text = written(own, checkAbilityEdit(own.inputs, { t: 'book-ability', op: 'add', list: 'actions', after: claw ?? '', entry: ability('Rally', 'Friends stand.') }));
+    const text = written(own, checkAbilityEdit(own.inputs, { t: 'book-ability', op: 'add', list: 'actions', after: keysOf(NOTE, template)[1] ?? '', entry: ability('Rally', 'Friends stand.') }));
     expect((propertiesOf(text)?.actions as unknown[])[2]).toEqual({ title: 'Rally', text: 'Friends stand.' });
-    expect(keysOf(text)[2]).toBe(predicted({ title: 'Rally', text: 'Friends stand.' }));
+    expect(keysOf(text, template)[2]).toBe(predicted({ title: 'Rally', text: 'Friends stand.' }));
   });
 
   it('changes an ability\'s name, text and parts and keeps the keys the template does not show, and removes one', () => {
@@ -262,6 +263,24 @@ describe('a player\'s edit of an ability list of their own statblock', () => {
     const removed = written(note, checkAbilityEdit(note.inputs, { t: 'book-ability', op: 'remove', list: 'actions', key: claw ?? '' }));
     expect((propertiesOf(removed)?.actions as unknown[]).map((item) => (item as { name: string }).name)).toEqual(['Bite']);
     expect(removed.endsWith(`---\n${BODY}`)).toBe(true);
+  });
+
+  it('goes by a key of what its player is shown: nothing hidden changes it, or can be told by it', () => {
+    expect(bite).toBe(predicted({ name: 'Bite', desc: 'Teeth.', cost: 'Action' }));
+    expect(keysOf(NOTE.replace('The GM\'s own key', 'Another'))).toEqual([bite, claw]);
+    // The next quick edit names the ability as the page works its key out, whatever else the note keeps of it.
+    const edited = written(note, checkAbilityEdit(note.inputs, { t: 'book-ability', op: 'edit', list: 'actions', key: bite ?? '', entry: ability('Big bite', 'Teeth.\n') }));
+    expect(propertiesOf(edited)?.actions).toMatchObject([{ name: 'Big bite', note: 'The GM\'s own key' }, {}]);
+    expect(keysOf(edited)[0]).toBe(predicted({ name: 'Big bite', desc: 'Teeth.' }));
+  });
+
+  it('keeps a part no page takes, and refuses one written over it', () => {
+    const many = Array.from({ length: 65 }, () => 'Fire');
+    const long = noteOf(NOTE.replace('    cost: Action\n', `    kinds: [${many.join(', ')}]\n`));
+    const [key = ''] = keysOf(long.text);
+    const edit = (entry: AbilityInput): CheckedEdit | null => checkAbilityEdit(long.inputs, { t: 'book-ability', op: 'edit', list: 'actions', key, entry });
+    expect(propertiesOf(written(long, edit(ability('Bite', 'Fangs.'))))?.actions).toMatchObject([{ desc: 'Fangs.', kinds: many }, {}]);
+    expect(edit(ability('Bite', 'Fangs.', { kinds: ['Fire'] }))).toBeNull();
   });
 
   it('adds to a list the note does not hold yet, and to one kept as a single ability', () => {
@@ -277,7 +296,7 @@ describe('a player\'s edit of an ability list of their own statblock', () => {
     expect(checkAbilityEdit(note.inputs, add(ability('Fine', '')))).not.toBeNull();
     const { resolved } = note.inputs;
     if (!resolved) throw new Error('no note');
-    expect(checkAbilityEdit({ ...note.inputs, resolved: { ...resolved, templateStatus: 'newer' } }, add(ability('Fine', '')))).toBeNull();
+    expect(checkAbilityEdit({ ...note.inputs, resolved: { ...resolved, templateStatus: 'missing' } }, add(ability('Fine', '')))).toBeNull();
     expect(checkAbilityEdit({ ...note.inputs, resolved: { ...resolved, source: { kind: 'fs-frontmatter' } } }, add(ability('Fine', '')))).toBeNull();
     expect(checkAbilityEdit({ ...note.inputs, sent: null }, add(ability('Fine', '')))).toBeNull();
     // A list only read, the spells, one the sheet does not offer, one no longer to be changed.

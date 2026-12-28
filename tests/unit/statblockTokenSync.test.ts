@@ -3,7 +3,7 @@ import { StatblockTokenSync } from '../../src/app/plugin/StatblockTokenSync';
 import { createViewAtlasStore } from '../../src/app/storeFactory';
 import { getHistoryStore } from '../../src/app/stores/history';
 import type { ResourceDefinition } from '../../src/app/resources/resourceTypes';
-import { HP, STRESS } from '../mocks/resourceFixtures';
+import { collectionOnly, HP, STRESS } from '../mocks/resourceFixtures';
 import { character, statblockFixture, tokenAsset } from '../mocks/statblockTokenSync';
 
 afterEach(() => vi.restoreAllMocks());
@@ -13,7 +13,7 @@ function setup(isPlayerView = false) {
   const store = createViewAtlasStore(fixture.app, 'statblock-sync-test', undefined, isPlayerView);
   store.getState().setPersistenceEnabled(false);
   let definitions: readonly ResourceDefinition[] = [HP];
-  const sync = new StatblockTokenSync(fixture.app, store, fixture.links, () => definitions);
+  const sync = new StatblockTokenSync(fixture.app, store, fixture.links, () => collectionOnly(definitions));
   return { ...fixture, store, sync, setDefinitions: (next: readonly ResourceDefinition[]): void => { definitions = next; } };
 }
 
@@ -71,7 +71,7 @@ describe('StatblockTokenSync', () => {
     f.sync.destroy();
   });
 
-  it('links every matching image and clears only derived fields when unlinked', async () => {
+  it('links every matching image, and on unlink clears what the statblock gave: fields and its name', async () => {
     const f = setup();
     f.store.getState().addTokens([character({ overriddenMax: ['hp'], resources: { hp: { current: 2, max: 7 } } })]);
     f.store.getState().addTokens([{ ...character({ id: 'plain' }), kind: 'token' }]);
@@ -83,14 +83,24 @@ describe('StatblockTokenSync', () => {
       expect(f.store.getState().objects.tokens[id]).toMatchObject({ statblockPath: 'Hero.md', name: 'Hero', difficulty: '15', resources: { hp: { current: 20, max: 20 } } });
       expect(f.store.getState().objects.tokens[id]?.overriddenMax).toBeUndefined();
     }
-    f.link({ type: 'unlinked', tokenImagePath: 'hero.png', statblockPath: null });
+    // 'hero' was placed from the library token 'Custom', which has other art by now; for 'plain' no library token is known
+    const library = [tokenAsset({ id: 'custom', name: 'Custom', imagePath: 'redrawn.png' })];
+    f.store.getState().updateTokens([{ id: 'hero', changes: { assetId: 'custom' } }]);
+    f.link({ type: 'unlinked', tokenImagePath: 'hero.png', statblockPath: null, previousStatblockPath: 'Hero.md', names: { statblockName: 'Hero', library } });
     await vi.waitFor(() => expect(f.store.getState().objects.tokens.hero?.statblockPath).toBeUndefined());
     const hero = f.store.getState().objects.tokens.hero;
-    expect(hero).toMatchObject({ x: 10, y: 20, imagePath: 'hero.png' });
-    for (const key of ['statblockPath', 'name', 'statblockName', 'resources', 'difficulty', 'overriddenMax']) {
+    expect(hero).toMatchObject({ x: 10, y: 20, imagePath: 'hero.png', name: 'Custom' });
+    for (const key of ['statblockPath', 'statblockName', 'resources', 'difficulty', 'overriddenMax']) {
       expect(hero).not.toHaveProperty(key, expect.anything());
     }
+    expect(f.store.getState().objects.tokens.plain).toMatchObject({ name: 'Hero' });
     expect(f.store.getState().objects.tokens.other).toMatchObject({ name: 'Custom', statblockPath: 'Hero.md' });
+
+    // A statblock without a name, linked later, leaves the name as it is
+    f.links.readStatblockRecord.mockResolvedValue({ fields: { hp: 20 } });
+    f.link({ type: 'linked', tokenImagePath: 'hero.png', statblockPath: 'Nameless.md' });
+    await vi.waitFor(() => expect(f.store.getState().objects.tokens.hero?.statblockPath).toBe('Nameless.md'));
+    expect(f.store.getState().objects.tokens.hero).toMatchObject({ name: 'Custom' });
     f.sync.destroy();
   });
 
@@ -100,7 +110,7 @@ describe('StatblockTokenSync', () => {
     const history = getHistoryStore(f.store)!;
     const before = history.getState().pastStates.length;
     f.setDefinitions([HP, STRESS]);
-    f.sync.fillMissingResources();
+    f.sync.followRules();
     await vi.waitFor(() => expect(f.store.getState().objects.tokens.hero?.resources?.stress).toEqual({ current: 0, max: 6 }));
     expect(f.store.getState().objects.tokens.hero?.resources?.hp).toEqual({ current: 2, max: 7 });
     expect(history.getState().pastStates).toHaveLength(before);
@@ -135,7 +145,7 @@ describe('StatblockTokenSync', () => {
   it('does not initialize resources in a player view', () => {
     const f = setup(true);
     f.store.getState().addTokens([character()]);
-    f.sync.fillMissingResources();
+    f.sync.followRules();
     expect(f.links.readStatblockRecord).not.toHaveBeenCalled();
     f.sync.destroy();
   });

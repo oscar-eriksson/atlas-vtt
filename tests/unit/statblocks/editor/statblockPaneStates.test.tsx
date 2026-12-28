@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { App } from 'obsidian';
 import { TemplateLibrary } from '../../../../src/app/statblocks/library/TemplateLibrary';
-import { GENERIC_CREATURE } from '../../../../src/app/statblocks/presets/generic';
 import { NOTE_PATH, renderPane, type PaneHarness, type PaneOptions } from './paneKit';
 
 vi.mock('../../../../src/app/services/AssetService', async (importOriginal) => {
@@ -55,28 +54,28 @@ describe('the statblock pane\'s edge states', () => {
     ]);
   });
 
-  it('keeps values editable with a template of a newer Atlas, and offers no Edit template', async () => {
-    vi.spyOn(TemplateLibrary.prototype, 'get').mockReturnValue({
-      template: GENERIC_CREATURE.template, name: 'Marsh creature', status: 'newer', builtIn: false, path: 'Templates/Marsh creature.atlastemplate',
-    });
-    const { result } = await pane({ frontmatter: { ...NATIVE, 'atlas-template': 'marsh-creature-k7m2qa' }, actions: { showProperties: vi.fn(), changeCollection: vi.fn(), editTemplate: vi.fn() } });
-    expect(screen.getByText('Update Atlas to edit this template')).toBeTruthy();
-    expect(editableBlocks(result.container)).toBeGreaterThan(0);
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Statblock options' }), { key: 'Enter' });
-    expect(await screen.findByRole('menuitem', { name: 'Change template…' })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: 'Edit template' })).toBeNull();
-  });
-
   it('says so when the note no longer names an Atlas template, and offers nothing to edit', async () => {
     const { result } = await pane({ frontmatter: { statblock: true, name: 'Goblin' } });
     expect(screen.getByText('This note has no Atlas statblock.')).toBeTruthy();
     expect(editableBlocks(result.container)).toBe(0);
   });
 
-  it('never writes into properties Obsidian cannot read', async () => {
-    const { result } = await pane({ frontmatter: null, problem: { line: 3, message: 'Bad indentation' } });
-    expect(screen.getByText('The note\'s properties can\'t be read (line 3)')).toBeTruthy();
+  it('never writes into properties it cannot read, and says why', async () => {
+    const { result, actions } = await pane({ frontmatter: null, problem: { line: 3, message: 'Bad indentation' } });
+    expect(screen.getByText('Bad indentation')).toBeTruthy();
     expect(editableBlocks(result.container)).toBe(0);
+    // The panel hides them, so it offers the way to mend them.
+    fireEvent.click(screen.getByRole('button', { name: 'Show Properties' }));
+    expect(actions.showProperties).toHaveBeenCalledTimes(1);
+  });
+
+  it('says why another template could not be written, not that the note\'s template changed', async () => {
+    const { writer } = await pane({ frontmatter: { ...NATIVE, 'atlas-template': 'marsh-creature-k7m2qa' } });
+    writer.answer = (patches) => ({ applied: [], conflicts: [...patches], backend: 'editor', problem: 'Too long.' });
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a template' }));
+    fireEvent.click(screen.getAllByRole('option', { name: /Creature/ })[0]!);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Apply' })); });
+    expect(screen.getByText('Couldn\'t save: Too long.')).toBeTruthy();
   });
 
   it('keeps what a deleted note held on screen, read-only', async () => {
@@ -98,7 +97,7 @@ describe('the statblock pane\'s edge states', () => {
     expect(button.closest('.atlas-sb-card-menu')?.previousElementSibling?.classList.contains('atlas-sb-pane-card')).toBe(true);
     fireEvent.keyDown(button, { key: 'Enter' });
     const rows = await screen.findAllByRole('menuitem');
-    expect(rows.map((row) => row.textContent)).toEqual(['Edit template', 'Change template…', 'Duplicate template', 'Show Properties']);
+    expect(rows.map((row) => row.textContent)).toEqual(['Edit template', 'Change template', 'Duplicate template', 'Show Properties']);
     await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: 'Edit template' })); });
     expect(editTemplate).toHaveBeenCalledWith('builtin:generic-creature', expect.anything(), NOTE_PATH);
     fireEvent.keyDown(button, { key: 'Enter' });

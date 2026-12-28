@@ -24,10 +24,6 @@ export function TemplateMissingBar({ templateId, onChoose }: { templateId: strin
   return <PaneBar text={<>{before}<code>{templateId}</code>{after}</>} action={t('statblockEditor.chooseTemplate')} onAction={onChoose} />;
 }
 
-export function NewerTemplateBar(): React.JSX.Element {
-  return <PaneBar text={t('statblockEditor.updateToEdit')} />;
-}
-
 export function NoteDeletedBar(): React.JSX.Element {
   return <PaneBar text={t('statblockEditor.noteDeleted')} />;
 }
@@ -36,12 +32,11 @@ export function WriteProblemBar({ problem }: { problem: string }): React.JSX.Ele
   return <PaneBar text={t('statblockEditor.saveFailedWhy', { problem })} />;
 }
 
-/** YAML Obsidian rejects: Atlas never writes into it (§7.2). The note beside shows where. */
-export function UnreadableState({ line }: { line: number | null }): React.JSX.Element {
-  const text = line === null ? t('statblockEditor.propertiesUnreadable') : t('statblockEditor.propertiesUnreadableLine', { line });
+/** Properties Atlas cannot read, and why: it never writes into them (§7.2). While the panel hides them, the way to them. */
+export function UnreadableState({ problem, onShowProperties }: { problem: string | null; onShowProperties?: (() => void) | undefined }): React.JSX.Element {
   return (
     <div className="atlas-sb-pane-state">
-      <PaneBar text={text} />
+      <PaneBar text={problem ?? t('statblockEditor.propertiesUnreadable')} action={t('statblockEditor.showProperties')} onAction={onShowProperties} />
     </div>
   );
 }

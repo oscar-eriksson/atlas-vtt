@@ -192,7 +192,7 @@ describe('bulk importing recognized statblock notes', () => {
     await assets.initialize();
     const write = app.vault.adapter.write;
     app.vault.adapter.write = vi.fn(async (path: string, data: string) => {
-      if (path.endsWith('assets-metadata.json')) throw new Error('Disk full');
+      if (path.includes('assets-metadata.json')) throw new Error('Disk full');
       return write(path, data);
     });
     const importer = new StatblockTokenImportService(app, assets);
@@ -273,6 +273,11 @@ describe('bulk importing recognized statblock notes', () => {
     expect(await link.createTokenFromStatblockImage(note)).toBeNull();
     expect(await assets.getTokenAssets()).toHaveLength(1);
     expect(files.get(note)).toBe('Original note');
+    // Nothing chose a ring for it: it shows its whole art, whatever the default ring is.
+    const [token] = await assets.getTokenAssets();
+    expect(token).toMatchObject({ showRing: false });
+    expect(token!.look).toBeUndefined();
+    expect(convert.mock.calls.map(([, framed]) => framed)).toEqual([false]);
   });
 
   it('discovers explicit layouts and persists separate ring choices', async () => {
@@ -286,6 +291,34 @@ describe('bulk importing recognized statblock notes', () => {
     expect(result.items.map(i => i.asset?.showRing)).toEqual([false, true]);
     expect(convert.mock.calls.map(([, framed]) => framed)).toEqual([false, true]);
     expect((await assets.getTokenAssets()).map(t => t.showRing)).toEqual([false, true]);
+  });
+
+  it('scopes already-imported status to the destination collection and names other collections', async () => {
+    const { app, assets } = setup();
+    await assets.createCollection('Bestiary');
+    await assets.createCollection('Campaign');
+    const importer = new StatblockTokenImportService(app, assets);
+
+    expect((await importer.import([note], 'Default')).items[0]?.status).toBe('created');
+
+    const inDefault = await importer.scan(undefined, undefined, 'Default');
+    expect(inDefault.find(r => r.path === note)).toMatchObject({ status: 'imported' });
+
+    const inCampaign = await importer.scan(undefined, undefined, 'Campaign');
+    const candidate = inCampaign.find(r => r.path === note);
+    expect(candidate).toMatchObject({ status: 'ready', otherCollections: ['Default'] });
+    expect(candidate?.detail).toContain('Default');
+
+    expect((await importer.import([note], 'Bestiary')).items[0]?.status).toBe('created');
+    const inCampaignAfterTwo = await importer.scan(undefined, undefined, 'Campaign');
+    const afterTwo = inCampaignAfterTwo.find(r => r.path === note);
+    expect(afterTwo).toMatchObject({ status: 'ready', otherCollections: ['Bestiary', 'Default'] });
+    expect(afterTwo?.detail).toContain('Bestiary');
+    expect(afterTwo?.detail).toContain('Default');
+
+    expect((await importer.import([note], 'Campaign')).items[0]?.status).toBe('created');
+    expect((await importer.import([note], 'Campaign')).items[0]?.status).toBe('skipped');
+    expect(await assets.getTokenAssets()).toHaveLength(3);
   });
 
 });

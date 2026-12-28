@@ -8,7 +8,7 @@ export const view = {
   'view.zoomIn': 'Zoom in',
   'view.zoomOut': 'Zoom out',
   'view.pathCopied': 'File path copied to clipboard',
-  'view.rename': 'Rename…',
+  'view.rename': 'Rename',
   'view.reveal': 'Reveal in file explorer',
   'view.splitDown': 'Split down',
   'view.splitRight': 'Split right',
@@ -23,4 +23,5 @@ export const view = {
   'view.playerTitle': 'Player View: {name}',
   'view.playerDefault': 'Player View',
   'view.noGraphics': 'Atlas needs graphics acceleration to draw maps. Turn on hardware acceleration in Obsidian\'s general settings, or check your graphics drivers.',
+  'view.noGraphicsHelp': 'Graphics troubleshooting',
 } as const satisfies Record<string, Message>;

@@ -11,6 +11,7 @@ import { t } from '../../../../i18n';
 import { MOVE_PROBLEM_TOAST_MS, showMove, type ShownMove } from './optimisticMove';
 import { MOVED_TOAST_MS, movedWhat } from './moveNotice';
 import { planLeavingFocus } from './leavingFocus';
+import { areBooks, moveBookCards } from './bookActions';
 
 export interface CollectionTransferContext {
   app: ObsidianApp;
@@ -31,7 +32,7 @@ export function transferTargets(collections: readonly CollectionOption[], curren
   return collectionsByName(collections.filter((collection) => collection.id !== currentCollectionId));
 }
 
-/** A Move or Copy to collection… the GM is choosing the collection of (decision #41): what goes, and how it goes there. */
+/** A Move or Copy to collection the GM is choosing the collection of (decision #41): what goes, and how it goes there. */
 export interface CollectionPick {
   mode: TransferMode;
   assets: readonly AnyAsset[];
@@ -68,7 +69,7 @@ async function idsToTransfer(app: ObsidianApp, assetService: AssetService, asset
 
 /**
  * Moves or copies `assets` into `target` and reports the outcome. Scenes they
- * are linked with are offered along. Moved assets leave the grid as soon as the
+ * are linked with are offered along; books only move, with nothing but their record (`moveBookCards`). Moved assets leave the grid as soon as the
  * GM has chosen (#30), and come back with the reason if the move fails; the
  * refresh that follows the transfer shows the rest.
  */
@@ -78,6 +79,7 @@ export async function transferToCollection(
   target: CollectionOption,
   mode: TransferMode,
 ): Promise<void> {
+  if (areBooks(assets)) return moveBookCards(context, assets, target);
   const { assetService } = context;
   if (!assetService || assets.length === 0) return;
   const chosen = movedWhat(assets);

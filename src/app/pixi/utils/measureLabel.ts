@@ -13,6 +13,10 @@ export function labelColors(): { readonly text: number; readonly background: num
   return { text: stroke, background, border: mixColor(background, stroke, isDarkTheme() ? 0.4 : 0.3) };
 }
 
+function validZoom(zoom: number): number {
+  return Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+}
+
 /** The screen's pixels per CSS pixel, where there is a screen. */
 function deviceRatio(): number {
   return typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
@@ -45,8 +49,8 @@ export class MeasureLabel {
   private drawn = '';
 
   constructor(private readonly relative = 1) {
-    this.text.scale.set(NAMEPLATE_TEXT.textScale);
-    this.text.alpha = NAMEPLATE_TEXT.alpha;
+    this.text.scale.set(LABEL_LOOK.textScale);
+    this.text.alpha = LABEL_LOOK.alpha;
     this.view.addChild(this.pill, this.text);
   }
 
@@ -60,7 +64,7 @@ export class MeasureLabel {
 
   /** Draws the label again where it stands: the zoom or the theme changed. */
   redraw(zoom: number): void {
-    const viewZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+    const viewZoom = validZoom(zoom);
     const uiScale = labelScale(this.gridSize, viewZoom) * this.relative;
     const onScreen = uiScale * viewZoom;
     const resolution = labelTextResolution(uiScale, viewZoom, deviceRatio());
@@ -69,18 +73,40 @@ export class MeasureLabel {
     const colors = labelColors();
     if (this.text.style.fill !== colors.text) this.text.style.fill = colors.text;
     const bounds = this.text.getLocalBounds();
-    const size = pillSize({ width: bounds.width * NAMEPLATE_TEXT.textScale, height: bounds.height * NAMEPLATE_TEXT.textScale });
+    const size = pillSize({ width: bounds.width * LABEL_LOOK.textScale, height: bounds.height * LABEL_LOOK.textScale });
     this.size = size;
     const drawn = `${size.width}|${size.height}|${uiCorner(size.radius)}|${colors.border}|${colors.background}|${onScreen}`;
     if (drawn !== this.drawn) {
       this.drawn = drawn;
       drawLabelPill(this.pill, size, colors, onScreen);
     }
-    const screenSize = { width: size.width * onScreen, height: size.height * onScreen };
-    const center = this.target && labelCenter(this.target, screenSize, viewZoom, LABEL_LOOK.gap * onScreen);
+    this.stand(viewZoom);
+  }
+
+  /**
+   * Stands where, and as large as, it stands at `zoom`, drawn as it is, until the returned function
+   * puts it back: a picture through a camera of its own (the player window's) shows it for that zoom.
+   */
+  standFor(zoom: number): () => void {
+    const { scale, position } = this.view;
+    const was = { scale: scale.x, x: position.x, y: position.y };
+    this.stand(zoom);
+    return () => {
+      scale.set(was.scale);
+      position.set(was.x, was.y);
+    };
+  }
+
+  /** Stands where, and as large as, it stands at `zoom` by `target` (where it was shown), drawn as it is. */
+  stand(zoom: number, target: LabelTarget | null = this.target): void {
+    const at = validZoom(zoom);
+    const uiScale = labelScale(this.gridSize, at) * this.relative;
+    const onScreen = uiScale * at;
+    const screenSize = { width: this.size.width * onScreen, height: this.size.height * onScreen };
+    const center = target && labelCenter(target, screenSize, at, LABEL_LOOK.gap * onScreen);
     if (!center) return;
     this.view.scale.set(uiScale);
-    this.view.position.set(center.x / viewZoom, center.y / viewZoom);
+    this.view.position.set(center.x / at, center.y / at);
   }
 
   /** The pill's width and height as last drawn, in the label's UI units (its view's own scale). */

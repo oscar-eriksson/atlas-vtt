@@ -9,12 +9,6 @@ import { TooltipProvider } from '../../../src/app/packages/components/primitives
 
 afterEach(() => cleanup());
 
-const sel = {
-  navigationHistory: { canGoBack: () => false, canGoForward: () => true },
-  handleNavigateBack: vi.fn(),
-  handleNavigateForward: vi.fn(),
-} as unknown as React.ComponentProps<typeof Header>['sel'];
-
 function renderHeader(armarium?: React.ComponentProps<typeof Header>['armarium'], onShowArmarium?: () => void): void {
   render(
     <TooltipProvider>
@@ -25,11 +19,9 @@ function renderHeader(armarium?: React.ComponentProps<typeof Header>['armarium']
         query={{} as React.ComponentProps<typeof Header>['query']}
         activeTab="tokens"
         onTabChange={vi.fn()}
-        assetCounts={null}
         onCreateFolder={vi.fn()}
         sidebarToggleLabel="Hide sidebar"
         onToggleSidebar={vi.fn()}
-        sel={sel}
         armarium={armarium}
         onShowArmarium={onShowArmarium}
       />
@@ -51,7 +43,8 @@ describe('the header over the Armarium', () => {
     expect(back.disabled).toBe(false);
     fireEvent.click(back);
     expect(armarium.onBack).toHaveBeenCalledTimes(1);
-    expect((screen.getByRole('button', { name: 'Forward' }) as HTMLButtonElement).disabled).toBe(true);
+    // Forward through folders belongs to the library's location row, which the store has none of.
+    expect(screen.queryByRole('button', { name: 'Forward' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
     expect(armarium.onReload).toHaveBeenCalledTimes(1);
@@ -97,25 +90,25 @@ describe('the sidebar\'s collection menu', () => {
     const more = screen.getByRole('button', { name: 'Collection' });
     fireEvent.click(more);
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Collection settings…', 'Export collection…', 'Import collection…', 'Share in the Armarium…',
+      'Collection settings', 'Export collection', 'Import collection', 'Share in the Armarium',
     ]);
-    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Collection settings…' }));
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Collection settings' }));
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(more);
 
     fireEvent.click(more);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Collection settings…' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Collection settings' }));
     expect(onEdit).toHaveBeenCalledWith('default');
     fireEvent.click(more);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Share in the Armarium…' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Share in the Armarium' }));
     expect(onShareCollection).toHaveBeenCalledTimes(1);
   });
 
   it('offers only what the manager handles, and no button when it handles nothing', () => {
     const { rerender } = render(<TooltipProvider><Sidebar {...props} onExportCollection={vi.fn()} /></TooltipProvider>);
     fireEvent.click(screen.getByRole('button', { name: 'Collection' }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Export collection…']);
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Export collection']);
     rerender(<TooltipProvider><Sidebar {...props} /></TooltipProvider>);
     expect(screen.queryByRole('button', { name: 'Collection' })).toBeNull();
   });

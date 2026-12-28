@@ -1,11 +1,13 @@
 import type { App } from 'obsidian';
 import { ensureFolder } from '../../plugin/vaultFolders';
 import { isRecord } from '../../utils/guards';
-import { discardAssetFiles, writeAssetImage } from '../assetImageFiles';
 import { collectionFolderPath } from '../assetPaths';
-import type { AssetService } from '../AssetService';
+import type { AssetService, TokenAsset } from '../AssetService';
+import { ArtBatch } from '../storedArt';
+import { readBestiaryFrame, writeBestiaryArt, type BestiaryFrame } from './bestiaryArt';
 import { fetchStatblock, fetchStatblockManifest, writeStatblock, type StatblockSet } from './starterStatblocks';
 import { fetchBytes, fetchVerified, inPool, StockPackError, type FetchBytes, type PackedFile } from './verifiedFetch';
+import { REFRESH_ASSETS } from '../assetEvents';
 
 /**
  * Creature tokens cut from Oozejar's Illustrated Bestiary (CC BY-SA 4.0) and class tokens drawn from
@@ -30,6 +32,7 @@ const PARALLEL = 6;
 interface BestiaryToken extends PackedFile {
   name: string;
   tags: string[];
+  frame?: BestiaryFrame;
 }
 
 interface Manifest {
@@ -55,16 +58,17 @@ function tagsOf(value: unknown): string[] {
 /** The manifest's hash is pinned above, so this only turns its JSON into types. */
 function readManifest(bytes: ArrayBuffer): Manifest {
   const data: unknown = JSON.parse(new TextDecoder().decode(bytes));
-  if (!isRecord(data) || data.format !== 2 || !Array.isArray(data.tokens)) throw new StockPackError('The manifest is of another format.');
+  if (!isRecord(data) || (data.format !== 2 && data.format !== 3) || !Array.isArray(data.tokens)) throw new StockPackError('The manifest is of another format.');
   const tokens = data.tokens.map((entry: unknown): BestiaryToken => {
     if (!isRecord(entry) || typeof entry.name !== 'string' || entry.name.trim() === '') throw new StockPackError('The manifest names a token without a name.');
-    return { ...packedFile(entry, 'webp'), name: entry.name, tags: tagsOf(entry.tags) };
+    const frame = data.format === 3 ? readBestiaryFrame(data.scale, entry) : undefined;
+    return { ...packedFile(entry, frame ? 'zip' : 'webp'), name: entry.name, tags: tagsOf(entry.tags), ...(frame && { frame }) };
   });
   return { credits: packedFile(data.credits, 'md'), tokens };
 }
 
 /** A token's key without its extension, as the statblocks' manifest names it. */
-const tokenKeyOf = (token: BestiaryToken): string => token.key.replace(/\.webp$/, '');
+const tokenKeyOf = (token: BestiaryToken): string => token.key.replace(/\.(webp|zip)$/, '');
 
 const tokenIdOf = (collectionUid: string, token: BestiaryToken): string => `${ID_PREFIX}${collectionUid}-${tokenKeyOf(token)}`;
 
@@ -121,29 +125,27 @@ export async function installBestiaryTokens(app: App, assets: AssetService, coll
     // The collection's own spelling of a tag it has already, else the pack's.
     const tagNames = new Map<string, string>();
     for (const name of new Set(fresh.flatMap(({ token }) => token.tags))) tagNames.set(name, (await assets.createTag(collection, 'tokens', name)).name);
-    const written: string[] = [];
+    const batch = new ArtBatch<Omit<TokenAsset, 'createdAt' | 'modifiedAt' | 'type'>>(app, null);
     try {
-      const records = [];
       for (const { token, bytes, id } of fresh) {
-        const imagePath = await writeAssetImage(app, token.name, bytes);
-        written.push(imagePath);
+        const art = await writeBestiaryArt(batch, token, bytes);
         const statblock = statblockOf.get(tokenKeyOf(token));
-        const note = statblock ? await writeStatblock(app, collection, statblock, imagePath) : null;
-        if (note) written.push(note.path);
-        records.push({
-          id, name: token.name, imagePath, collection, tags: token.tags.map((tag) => tagNames.get(tag) ?? tag), showRing: true,
+        const note = statblock ? await writeStatblock(app, collection, statblock, art.imagePath) : null;
+        if (note) batch.hold(note.path);
+        batch.add({
+          id, name: token.name, ...art, collection, tags: token.tags.map((tag) => tagNames.get(tag) ?? tag), showRing: true,
           ...(note && { statblockPath: note.path }), ...(note?.size !== undefined && { size: note.size }),
         });
       }
-      await assets.addTokenAssets(records);
     } catch (error) {
-      await discardAssetFiles(app, written);
+      await batch.discard();
       throw error;
     }
+    await batch.register((records) => assets.addTokenAssets(records));
     await writeCredits(app, assets, collection, credits);
     return fresh.length;
   });
-  app.workspace.trigger('atlas-vtt:refresh-assets');
+  app.workspace.trigger(REFRESH_ASSETS);
   return added;
 }
 

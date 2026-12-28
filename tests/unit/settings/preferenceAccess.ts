@@ -116,6 +116,16 @@ export const PREFERENCE_ACCESS = {
     read: ({ settings }) => settings.get('diceLook'),
     write: value<object>(({ settings }, look) => settings.set('diceLook', look)),
   },
+  tokenRing: {
+    store: 'synced', keys: ['tokenRing'],
+    read: ({ settings }) => settings.get('tokenRing'),
+    write: value<string | null>(({ settings }, ring) => settings.set('tokenRing', ring)),
+  },
+  recentRings: {
+    store: 'synced', keys: ['recentRings'],
+    read: ({ settings }) => settings.get('recentRings'),
+    write: value<(string | null)[]>(({ settings }, rings) => settings.set('recentRings', rings)),
+  },
   initiativeCompact: {
     store: 'synced', keys: ['initiativeCompact'],
     read: ({ settings }) => settings.get('initiativeCompact'),
@@ -127,14 +137,14 @@ export const PREFERENCE_ACCESS = {
     write: value<object>(({ settings }, changes) => settings.set('initiativeLayout', changes)),
   },
   initiativeTurnOptions: {
-    store: 'synced', keys: ['initiativeBanner', 'initiativeMovesOnTurn'],
+    store: 'synced', keys: ['initiativeBanner', 'initiativeMovesOnTurn', 'initiativePlayersRoll'],
     read: ({ settings }) => settings.get('initiativeTurnOptions'),
     write: value<object>(({ settings }, changes) => settings.set('initiativeTurnOptions', changes)),
   },
   experimental: {
     store: 'synced', keys: ['experimental'],
-    read: ({ settings }) => settings.get('experimental').onlinePlay === true,
-    write: value<boolean>(({ settings }, on) => settings.set('experimental', { onlinePlay: on })),
+    read: ({ settings }) => settings.get('experimental').roomBucket === true,
+    write: value<boolean>(({ settings }, on) => settings.set('experimental', { roomBucket: on })),
   },
   toolbar: {
     store: 'synced', keys: ['toolbar'],

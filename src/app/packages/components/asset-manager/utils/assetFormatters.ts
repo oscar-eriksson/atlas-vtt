@@ -15,6 +15,9 @@ import { isPlayerCharacter } from '../../../../characters/playerCharacters';
 import { isVideoMapPath } from '../../../../pixi/mosaicCanvas/video/videoMapFiles';
 import { takesExtension } from '../../../../utils/assetFormats';
 import { artSrc } from '../../../../services/artStills';
+import { encounterThumbnailPath } from '../../../../encounters/encounterThumbnailFile';
+import { libraryTokenSubject } from '../../../../tokenLooks/portraitLook';
+import type { TokenLook } from '../../../../tokenLooks/lookTypes';
 
 /** The stored asset types the asset manager shows, one per tab. */
 export type TabServiceAsset = AssetOfType<'token' | 'map' | 'scene' | 'encounter'>;
@@ -36,8 +39,10 @@ export interface AssetsByTab {
 
 /** What an encounter preview needs from the token asset that shares its image. */
 interface TokenPreviewSource {
+  id: string;
   thumbnailPath?: string | undefined;
   showRing?: boolean | undefined;
+  look?: TokenLook | undefined;
 }
 
 /** Token asset preview data keyed by image path. */
@@ -49,6 +54,15 @@ const NO_PREVIEW_SOURCES: TokenPreviewSources = new Map();
 export function resourceUrl(app: ObsidianApp, path: string | undefined): string {
   const file = path ? app.vault.getAbstractFileByPath(path) : null;
   return file instanceof TFile ? artSrc(app, file) ?? '' : '';
+}
+
+/**
+ * An encounter's thumbnail from this vault's file of its name. A URL that names no file of the thumbnails
+ * folder shows no picture: an imported record may name any address, and Atlas fetches no content from the web.
+ */
+function encounterThumbnailUrl(app: ObsidianApp, url: string | undefined): string {
+  const path = encounterThumbnailPath(url);
+  return path ? resourceUrl(app, path) : '';
 }
 
 function sceneThumbnailUrl(app: ObsidianApp, mapPath: string | undefined): string {
@@ -99,13 +113,13 @@ export function partitionByTab(assets: readonly ServiceAsset[]): AssetsByTab {
 }
 
 export function tokenPreviewSources(tokens: readonly ServiceTokenAsset[]): TokenPreviewSources {
-  return new Map(tokens.map((token) => [token.imagePath, { thumbnailPath: token.thumbnailPath, showRing: token.showRing }]));
+  return new Map(tokens.map((token) => [token.imagePath, { id: token.id, thumbnailPath: token.thumbnailPath, showRing: token.showRing, look: token.look }]));
 }
 
 /**
  * Preview of one encounter token, using the token's thumbnail where one exists.
- * Tokens saved from a map keep their own ring; tokens added from the asset
- * manager are framed like their token asset, as they are when spawned.
+ * Tokens saved from a map keep their own look; tokens added from the asset
+ * manager wear their token asset's, as they do when spawned.
  */
 function encounterTokenPreview(
   app: ObsidianApp,
@@ -115,13 +129,11 @@ function encounterTokenPreview(
   const source = sources.get(ref.imagePath);
   const url = resourceUrl(app, source?.thumbnailPath) || resourceUrl(app, ref.imagePath);
   if (!url) return null;
-  const showRing = ref.state ? ref.state.showRing : source?.showRing;
-  const ringColor = ref.state?.ringColor;
-  return {
-    url,
-    ...(showRing !== undefined && { showRing }),
-    ...(ringColor !== undefined && { ringColor }),
-  };
+  const { state } = ref;
+  const token = state
+    ? { imagePath: ref.imagePath, assetId: state.assetId, look: state.look, showRing: state.showRing, ringColor: state.ringColor }
+    : source ? { ...libraryTokenSubject(source), imagePath: ref.imagePath } : { imagePath: ref.imagePath };
+  return { url, token };
 }
 
 /** The state of an asset's thumbnail, as `AssetThumbnailService.stateOf` reports it. */
@@ -195,6 +207,7 @@ export function formatServiceAsset(
         imageUrl,
         imagePath: asset.imagePath,
         ...(asset.showRing !== undefined && { showRing: asset.showRing }),
+        ...(asset.look !== undefined && { look: asset.look }),
         ...(asset.size !== undefined && { size: asset.size }),
         ...(asset.statblockPath !== undefined && { statblockPath: asset.statblockPath }),
         ...(isPlayerCharacter(asset) && { playerCharacter: true as const }),
@@ -233,7 +246,7 @@ export function formatServiceAsset(
       return {
         ...base,
         type: 'encounters',
-        thumbnailUrl: asset.thumbnailUrl ?? '',
+        thumbnailUrl: encounterThumbnailUrl(app, asset.thumbnailUrl),
         tokens,
         tokenPreviews,
         ...(description !== undefined && { description }),

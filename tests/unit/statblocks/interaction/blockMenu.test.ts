@@ -8,7 +8,7 @@ import { sampleTemplate, template } from '../template-editor/editorKit';
 
 function context(blocks: TemplateBlock[], blockId: string, extra: Partial<BlockMenuContext> = {}): BlockMenuContext {
   return {
-    template: template(blocks), selection: [blockId], blockId, editable: true, canPaste: true,
+    template: template(blocks), selection: [blockId], blockId, canPaste: true,
     run: vi.fn(), openInsert: vi.fn(), openOptions: vi.fn(), copyText: vi.fn(),
     ...extra,
   };
@@ -18,17 +18,15 @@ const labels = (actions: readonly SurfaceAction[]): string[] => actions.map((act
 
 /** A tile's menu in the template editor (spec §5.2, J11). */
 describe('blockMenu', () => {
-  it('holds at most twelve rows for every block type, editable or not, alone or in a selection, with or without a clip, Delete last', () => {
+  it('holds at most twelve rows for every block type, alone or in a selection, with or without a clip, Delete last', () => {
     for (const type of AUTHORABLE_BLOCK_TYPES) {
       const block = createBlock(type, blockIdSource(new Set()));
       const blocks: TemplateBlock[] = [block, { id: 'other001', type: 'divider' }];
-      for (const editable of [true, false]) {
-        for (const canPaste of [true, false]) {
-          for (const selection of [[block.id], [block.id, 'other001']]) {
-            const menu = blockMenu(context(blocks, block.id, { editable, canPaste, selection }));
-            expect(fitsMenuLimit(menu), `${type} editable=${editable} paste=${canPaste} n=${selection.length}`).toBe(true);
-            expect(menu.at(-1)).toMatchObject({ kind: 'item', destructive: true });
-          }
+      for (const canPaste of [true, false]) {
+        for (const selection of [[block.id], [block.id, 'other001']]) {
+          const menu = blockMenu(context(blocks, block.id, { canPaste, selection }));
+          expect(fitsMenuLimit(menu), `${type} paste=${canPaste} n=${selection.length}`).toBe(true);
+          expect(menu.at(-1)).toMatchObject({ kind: 'item', destructive: true });
         }
       }
     }
@@ -38,7 +36,7 @@ describe('blockMenu', () => {
     const { layout } = sampleTemplate();
     const menu = blockMenu(context(layout.blocks, 'stat-hp1'));
     expect(labels(menu)).toEqual([
-      'Options…', 'Rename', '—', 'Add above…', 'Add below…', 'Move up', 'Move down', '—',
+      'Options', 'Rename', '—', 'Add above', 'Add below', 'Move up', 'Move down', '—',
       'Duplicate', 'Copy', 'Paste below', 'Copy property name', '—', 'Delete',
     ]);
     expect(findAction(menu, 'options')?.hint).toBeTruthy();
@@ -54,7 +52,7 @@ describe('blockMenu', () => {
     const copyText = vi.fn();
     const level = blockMenu(context(blocks, 'header-level', { template: template(blocks, fields), run, copyText }));
     expect(labels(level)).toEqual(['Rename', 'Copy property name', '—', 'Hide from card']);
-    expect(findAction(level, 'toggle-hidden')).toMatchObject({ icon: 'eye-off', disabled: false });
+    expect(findAction(level, 'toggle-hidden')).toMatchObject({ icon: 'eye-off' });
     findAction(level, 'toggle-hidden')?.run();
     expect(run).toHaveBeenCalledWith('toggle-hidden');
     findAction(level, 'copy-key')?.run();
@@ -63,12 +61,11 @@ describe('blockMenu', () => {
     const hidden = { ...template(blocks, fields), header: { hidden: ['level' as const] } };
     expect(findAction(blockMenu(context(blocks, 'header-level', { template: hidden })), 'toggle-hidden')).toMatchObject({ label: 'Show on card', icon: 'eye' });
     expect(labels(blockMenu(context(blocks, 'header-name', { template: template(blocks, fields) })))).toEqual(['Rename', 'Copy property name']);
-    expect(labels(blockMenu(context(blocks, 'header-name', { template: template(blocks, fields), editable: false })))).toEqual(['Copy property name']);
   });
 
   it('leaves out Options where the tile has none', () => {
     const { layout } = sampleTemplate();
-    expect(labels(blockMenu(context(layout.blocks, 'divider1', { openOptions: undefined })))).not.toContain('Options…');
+    expect(labels(blockMenu(context(layout.blocks, 'divider1', { openOptions: undefined })))).not.toContain('Options');
   });
 
   it('keeps Move up and Move down at the ends of a row, disabled, so the menu keeps its shape', () => {

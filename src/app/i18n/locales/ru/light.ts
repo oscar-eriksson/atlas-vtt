@@ -2,11 +2,12 @@ import type { Translation } from '../../types';
 
 export const light: Translation = {
   'light.previewFailed': 'Не удалось воспроизвести звук',
-  'light.configure': 'Настроить свет…',
+  'light.configure': 'Настроить свет',
   'light.delete': 'Удалить свет',
   'light.turnOn': 'Включить',
   'light.turnOff': 'Выключить',
   'light.popover': 'Свет',
+  'light.count': { one: '{count} источник света', few: '{count} источника света', many: '{count} источников света', other: '{count} источника света' },
   'light.shines': 'Светит',
   'light.schedule.always': 'Всегда',
   'light.schedule.dusk': 'В сумерки',
@@ -48,7 +49,7 @@ export const light: Translation = {
   'light.zone': 'Зона света',
   'light.zoneTime': 'Время суток в зоне',
   'light.zoneName': 'Название',
-  'light.zoneNamePlaceholder': 'Пещера, освещённый зал…',
+  'light.zoneNamePlaceholder': 'Пещера, освещённый зал',
   'light.zonesFull': { one: 'На карте может быть {count} зона света. Удалите одну, чтобы нарисовать другую.', few: 'На карте может быть {count} зоны света. Удалите одну, чтобы нарисовать другую.', many: 'На карте может быть {count} зон света. Удалите одну, чтобы нарисовать другую.', other: 'На карте может быть {count} зоны света. Удалите одну, чтобы нарисовать другую.' },
   'light.unavailable': 'Динамическое освещение не запустилось на этой видеокарте. Atlas показывает линию обзора без света и теней.',
   'light.unavailableRetry': 'Динамическое освещение не запустилось на этой видеокарте. Atlas показывает линию обзора без света и теней. Выключите и снова включите динамическое освещение, чтобы попробовать ещё раз.',

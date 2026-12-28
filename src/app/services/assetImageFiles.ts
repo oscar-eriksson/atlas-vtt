@@ -1,8 +1,7 @@
-import { TFile, type App } from 'obsidian';
 import { headerOf } from '../imageProcessing/imageDimensions';
 import type { DerivedFormat } from '../imageProcessing/imageEncoder';
 import { extensionOf, formatOf } from '../utils/assetFormats';
-import { GLOBAL_ASSETS_DIR } from './assetPaths';
+import { ATLAS_VTT_DIR } from './assetPaths';
 
 /**
  * The file extension for an image Atlas stores, read from its bytes: what imports keep (PNG, JPEG, a
@@ -51,15 +50,7 @@ export function storedArtExtension(data: ArrayBuffer, keptName?: string): Return
   return imageExtension(data);
 }
 
-/**
- * Writes token art or a map (a still, an animated image, a video) into Atlas' shared assets folder under a unique name
- * and returns its path. `keptName` is the name of the file whose bytes these are, where they were kept as they came.
- */
-export async function writeAssetImage(app: App, name: string, data: ArrayBuffer, keptName?: string): Promise<string> {
-  return writeAssetFile(app, name, data, storedArtExtension(data, keptName));
-}
-
-/** What `writeAssetFile` adds to a stored file's name to make it unique: `_<milliseconds>_<base-36 id>`. */
+/** What `uniqueStoredName` adds to a stored file's name to make it unique: `_<milliseconds>_<base-36 id>`. */
 const STORED_NAME_SUFFIX = /_\d{10,}_[a-z0-9]{1,8}$/;
 
 /**
@@ -70,23 +61,24 @@ export function assetNameFromFileName(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, '').replace(STORED_NAME_SUFFIX, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/** Writes `data` as it is into Atlas' shared assets folder under a unique name with `extension`, and returns its path. */
-async function writeAssetFile(app: App, name: string, data: ArrayBuffer, extension: string): Promise<string> {
-  if (!app.vault.getAbstractFileByPath(GLOBAL_ASSETS_DIR)) {
-    await app.vault.createFolder(GLOBAL_ASSETS_DIR);
-  }
+/** The unique name art for a new asset called `name` is stored under in Atlas' shared assets folder. */
+export function uniqueStoredName(name: string, extension: string): string {
   const safeName = name.replace(/[^a-zA-Z0-9]/g, '_');
-  const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const path = `${GLOBAL_ASSETS_DIR}/${safeName}_${suffix}.${extension}`;
-  await app.vault.createBinary(path, data);
-  return path;
+  return `${safeName}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${extension}`;
 }
 
-/** Trashes image files written for an asset that could not be saved; a file the trash refuses stays, unlinked. */
-export async function discardAssetFiles(app: App, paths: readonly (string | undefined)[]): Promise<void> {
-  for (const path of paths) {
-    const file = path ? app.vault.getAbstractFileByPath(path) : null;
-    if (!(file instanceof TFile)) continue;
-    try { await app.fileManager.trashFile(file); } catch { /* Leave the unlinked copy. */ }
-  }
+/**
+ * The unique name of a picture Atlas writes for a token's look (its whole art, a background from the computer, a picture a
+ * plugin handed in as bytes). The dash after `look` is what no other stored name has (`uniqueStoredName` makes every other
+ * character of a name an underscore), so the name alone tells the picture from one the GM or a plugin picked from the
+ * vault, on every device, in a bundle and after a move. A file renamed by hand is the GM's from then on.
+ */
+export const lookPictureName = (name: string, extension: string): string => `look-${uniqueStoredName(name, extension)}`;
+
+/** `lookPictureName`, also as a copy or an import names it when the name is taken (`freePathIn`: `-2` before the extension). */
+const LOOK_PICTURE_NAME = /^look-\w*_\d{10,}_[a-z0-9]{1,8}(?:-\d+)?\.[a-z0-9]+$/i;
+
+/** Whether Atlas wrote the picture at `path` for a look, inside its own folder: the only pictures of a look it may trash. */
+export function madeForLook(path: string): boolean {
+  return path.startsWith(`${ATLAS_VTT_DIR}/`) && LOOK_PICTURE_NAME.test(path.slice(path.lastIndexOf('/') + 1));
 }

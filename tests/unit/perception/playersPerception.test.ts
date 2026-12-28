@@ -26,8 +26,8 @@ const WALLS: Record<string, WallSegment> = {
 };
 const token = (id: string, x: number, y: number, more: Partial<TokenEntity> = {}): TokenEntity => ({ id, kind: 'token', imagePath: `${id}.png`, size: 1, x, y, ...more } as TokenEntity);
 const TOKENS: Record<string, TokenEntity> = {
-  ana: token('ana', 200, 300, { kind: 'character', vision: { enabled: true, senses: [{ id: 'tremorsense', range: 30 }] } }),
-  bo: token('bo', 200, 500, { kind: 'character', vision: { enabled: true } }),
+  ana: token('ana', 200, 300, { kind: 'character', side: 'players', vision: { enabled: true, senses: [{ id: 'tremorsense', range: 30 }] } }),
+  bo: token('bo', 200, 500, { kind: 'character', side: 'players', vision: { enabled: true } }),
   ghost: token('ghost', 260, 300, { isHidden: true }),
   goblin: token('goblin', 560, 300),
   rat: token('rat', 800, 100),
@@ -43,7 +43,7 @@ function sourceOf(floor: Floor): SightSource {
   const model = (): ReturnType<SceneModelBuilder['update']>['model'] => builder.update(floor.state as never, MAP, () => resolveMeasurementSettings(undefined, null), () => GENERIC_SIGHT_RULES).model;
   const tokens = (): Record<string, TokenEntity> => floor.state.objects.tokens;
   return canvasSightSource({
-    lighting: () => ({ renderer: { isEnabled: () => floor.state.lighting.enabled, sightIsCurrent: () => floor.current, currentSight: () => model().sight, ambientLight: () => model().ambient, lightReaches: () => model().reaches } }),
+    lighting: () => ({ renderer: { isEnabled: () => floor.state.lighting.enabled, sightIsCurrent: () => floor.current, currentSight: () => model().sight, ambientLight: () => model().ambient, lightReaches: () => model().reaches, lightKeys: () => model().lights.map(({ key }) => key) } }),
     tokens: () => ({
       playerFramePerception: (lit) => framePerception(lit, { tokens: tokens(), place: () => undefined, fog: floor.fog, roof: floor.roof ?? null, policy: PLAYER_SIGHT_POLICY }),
       getTokenSprites: tokens,

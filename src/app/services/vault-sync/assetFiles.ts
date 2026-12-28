@@ -1,5 +1,6 @@
 import type { Asset, AssetMetadata, AssetUpdates, GroupAsset, GroupTokenRef } from '../AssetService';
 import { collectionFolderPath } from '../assetPaths';
+import { lookPictures } from '../../tokenLooks/lookPictures';
 
 type JsonBackedType = Exclude<Asset['type'], 'token' | 'note'>;
 
@@ -30,15 +31,17 @@ export function assetJsonPath(asset: Asset): string | null {
 /** The folder below a collection that holds the record files of tokens and notes, which have no JSON of their own. */
 const RECORD_FOLDERS = { token: 'tokens', note: 'notes' } as const;
 
+/** Where the record file of a token or note with `id` lies in a collection. */
+export const recordFileIn = (collection: string, type: keyof typeof RECORD_FOLDERS, id: string): string =>
+  `${collectionFolderPath(collection)}/${RECORD_FOLDERS[type]}/${id}.json`;
+
 /**
  * The vault file that holds an asset's whole record: the JSON of maps, scenes,
  * encounters and the other JSON-backed types, and `tokens/<id>.json` or
  * `notes/<id>.json` for tokens and notes, whose primary file is art or a note.
  */
 export function recordFilePath(asset: Asset): string {
-  if (asset.type === 'token' || asset.type === 'note') {
-    return `${collectionFolderPath(asset.collection)}/${RECORD_FOLDERS[asset.type]}/${asset.id}.json`;
-  }
+  if (asset.type === 'token' || asset.type === 'note') return recordFileIn(asset.collection, asset.type, asset.id);
   return assetJsonPath(asset) ?? '';
 }
 
@@ -91,13 +94,27 @@ export function ownedPaths(asset: Asset): string[] {
   return [primaryPath(asset), sidecarPath(asset), record].filter((path): path is string => Boolean(path));
 }
 
-/** The paths owned by any asset in the index. */
+/**
+ * The paths an asset record owns or shows besides, which no check may take in as an asset of its own
+ * or hand to another record whose file moved: a token's look pictures too. They may be shared, so
+ * they decide nothing about whose a file is.
+ */
+export function claimedPaths(asset: Asset): string[] {
+  return asset.type === 'token' ? [...ownedPaths(asset), ...lookPictures(asset.look)] : ownedPaths(asset);
+}
+
+/** The paths any asset in the index owns or shows (`claimedPaths`). */
 export function indexedPaths(metadata: AssetMetadata): Set<string> {
-  return new Set(Object.values(metadata.assets).flatMap(ownedPaths));
+  return new Set(Object.values(metadata.assets).flatMap(claimedPaths));
 }
 
 /** Token lists of a group asset: the top-level one and the copy inside its JSON payload. */
 export function groupTokenRefs(asset: GroupAsset): GroupTokenRef[] {
   if (Array.isArray(asset.tokens)) return asset.tokens;
   return Array.isArray(asset.data?.tokens) ? asset.data.tokens : [];
+}
+
+/** `groupTokenRefs` without the entries of a damaged record that are no reference. */
+export function presentTokenRefs(asset: GroupAsset): GroupTokenRef[] {
+  return groupTokenRefs(asset).filter((ref: unknown) => typeof ref === 'object' && ref !== null);
 }

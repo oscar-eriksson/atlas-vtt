@@ -1,4 +1,3 @@
-import React from 'react';
 import { Modal, Scope, type App } from 'obsidian';
 import { createRoot, type Root } from 'react-dom/client';
 import { handledByAnotherControl } from '../../../../keyboard/tooltipEscape';
@@ -13,7 +12,7 @@ export class TokenCreatorModal extends Modal {
     // Handle Escape before the native modal scope so nested menus can dismiss first.
     this.scope = new Scope(this.scope);
     this.scope.register([], 'Escape', event => {
-      if (this.modalEl.querySelector('[role="menu"]') || handledByAnotherControl(event)) return;
+      if (this.modalEl.querySelector('[role="menu"], .atlas-ctx-menu') || handledByAnotherControl(event)) return;
       event.preventDefault();
       this.close();
     });

@@ -1,10 +1,9 @@
 import type { App, TFile } from 'obsidian';
 import { optimizeUpload } from '../packages/components/asset-manager/token-creator/tokenImages';
-import { AssetRegistrationUncertainError } from '../services/assetRegistrationRecovery';
-import { discardAssetFiles, writeAssetImage } from '../services/assetImageFiles';
+import { ArtBatch } from '../services/storedArt';
 import { AssetThumbnailService } from '../services/AssetThumbnailService';
 import { namedGridOfUpload } from '../services/namedGridOfUpload';
-import type { AssetService, MapAsset } from '../services/AssetService';
+import type { AssetService, MapAsset, NewAsset } from '../services/AssetService';
 
 export interface MapImageOptions {
   name: string;
@@ -27,13 +26,12 @@ export async function importMapImage(app: App, assetService: AssetService, sourc
   const file = new File([await app.vault.readBinary(source)], source.name, { type: IMAGE_TYPES[source.extension.toLowerCase()] ?? '' });
   const { image, thumbnail } = await optimizeUpload(file, 'map', { signal: options.signal, thumbnail: true });
 
-  let imagePath: string | undefined;
-  let thumbnailPath: string | undefined;
+  // The batch takes the written files back unless the save registers them, or may have.
+  const batch = new ArtBatch<NewAsset>(app, AssetThumbnailService.getInstance(app, assetService));
   try {
-    imagePath = await writeAssetImage(app, options.name, await image.arrayBuffer());
-    thumbnailPath = await AssetThumbnailService.getInstance(app, assetService).tryThumbnailForImage(imagePath, thumbnail);
+    const { imagePath, thumbnailPath } = await batch.write({ name: options.name, bytes: await image.arrayBuffer(), thumbnail });
     const namedGrid = await namedGridOfUpload(file, image);
-    const asset = await assetService.addAsset({
+    batch.add({
       type: 'map',
       name: options.name,
       mapFilePath: imagePath,
@@ -42,11 +40,11 @@ export async function importMapImage(app: App, assetService: AssetService, sourc
       ...(thumbnailPath && { thumbnailPath }),
       ...(namedGrid && { namedGrid }),
     });
-    if (asset.type !== 'map') throw new Error('The asset library did not return the map it was given.');
-    return asset;
   } catch (error) {
-    // An unconfirmed write may have committed, and then its files must stay.
-    if (!(error instanceof AssetRegistrationUncertainError)) await discardAssetFiles(app, [imagePath, thumbnailPath]);
+    await batch.discard();
     throw error;
   }
+  const [asset] = await batch.register((assets) => assetService.addAssets([...assets]));
+  if (asset?.type !== 'map') throw new Error('The asset library did not return the map it was given.');
+  return asset;
 }

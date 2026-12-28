@@ -52,6 +52,8 @@ function sheetCard(template: StatblockTemplate, panelWidth: number | undefined, 
 export interface DrawnStatblock {
   readonly statblock: BookStatblock | null;
   readonly texts: readonly SheetTextAsset[];
+  /** What the names of its abilities link (`SheetTexts.names`), which is never sent. */
+  readonly names?: ReadonlyMap<string, string>;
 }
 
 /** The template a native statblock is drawn with for its player, and whether they may change it; null for a statblock of Fantasy Statblocks or the auto template. */
@@ -59,7 +61,7 @@ function playedTemplate(resolved: ResolvedStatblock): { template: StatblockTempl
   const { source, template, templateStatus } = resolved;
   if (source.kind !== 'atlas' || template === null) return null;
   if (templateStatus === 'ok') return { template, editable: true };
-  return templateStatus === 'missing' || templateStatus === 'newer' ? { template, editable: false } : null;
+  return templateStatus === 'missing' ? { template, editable: false } : null;
 }
 
 /** The components that fit the budget, each with the abilities that fit, every id once. */
@@ -74,7 +76,7 @@ function fittedAbilities(budget: SheetBudget, components: readonly AbilityCompon
 
 /**
  * A player's own character's statblock as their page draws it (`BookStatblock`): only a native
- * Atlas statblock gets one, read-only where its template is missing or of a newer Atlas. It shows
+ * Atlas statblock gets one, read-only where its template is missing. It shows
  * what the Atlas card shows a reader, through the card's own rules, of what the template lets
  * players see (`playerAccess`): the header's parts as sigils, the layout's blocks as the sheet,
  * every Abilities component and spell list in the Abilities tab. A value the player may change
@@ -145,11 +147,11 @@ export async function drawnStatblock(input: StatblockSheetInput, stored?: AssetS
   const linked = await linkedTexts(input);
   const first = new SheetTexts(new Map(), linked);
   const statblock = statblockSheet(input, first);
-  if (statblock === null || first.wanted.size === 0) return { statblock, texts: [] };
+  if (statblock === null || first.wanted.size === 0) return { statblock, texts: [], names: first.names };
   const assets = await first.hashed(stored);
   const drawn = statblockSheet(input, new SheetTexts(new Map([...assets].map(([text, asset]) => [text, asset.ref])), linked));
   const named = new Set(namedTexts(drawn));
-  return { statblock: drawn, texts: [...assets.values()].filter((asset) => named.has(asset.ref.hash)) };
+  return { statblock: drawn, texts: [...assets.values()].filter((asset) => named.has(asset.ref.hash)), names: first.names };
 }
 
 /** The hashes of the whole texts a drawn statblock names, wherever they stand in it. */

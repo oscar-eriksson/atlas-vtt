@@ -21,12 +21,15 @@ import { openTemplateEditor } from './src/app/statblocks/editor/openTemplateEdit
 import { TEMPLATE_EXTENSION } from './src/app/statblocks/library/templateFiles';
 import { appPaneServices } from './src/app/statblocks/editor/paneServices';
 import { registerNoteWriterFlush } from './src/app/plugin/noteWriterFlush';
+import { registerWidgetTimerQuit } from './src/app/plugin/widgetTimerQuit';
 import { followTemplateBodies } from './src/app/statblocks/library/templateBodyNotes';
 import { registerHostedDialogRelease } from './src/app/statblocks/editor/hostedDialog';
 import { editInStatblockPane } from './src/app/statblocks/editor/create/entryPoints';
 import { registerStatblockFileMenu } from './src/app/statblocks/editor/create/statblockCommands';
 import { registerStatblockInitiativeMenu } from './src/app/initiative/statblockCombatant';
+import { clearVaultImageThumbnails } from './src/app/packages/components/asset-manager/vault-images/vaultImageThumbnails';
 import { disposeImageProcessing } from './src/app/imageProcessing/imageProcessing';
+import { disposeRingPanel } from './src/app/ringPanel/vellum/disposeVellum';
 import { disposeSpectralEngine } from './src/app/pixi/spectralEngine/spectralEngineService';
 import { releaseAssetWorkers } from './src/app/pixi/utils/assetLifecycle';
 import { registerLootQueryView } from './src/app/loot/lootQueryView';
@@ -36,6 +39,7 @@ import { releaseOverlayBodyClass } from './src/app/packages/components/asset-man
 import { ImageDisplayService } from './src/app/services/ImageDisplayService';
 import { PlayerLootDisplay } from './src/app/services/PlayerLootDisplay';
 import { LootHistoryStore } from './src/app/loot/LootHistoryStore';
+import { CollectionItemPool } from './src/app/loot/CollectionItemPool';
 import { PlayerWindowService } from './src/app/services/PlayerWindowService';
 import { presentedSceneOf, type PresentedSceneSource } from './src/app/services/presentedScene';
 import { AssetService } from './src/app/services/AssetService';
@@ -51,10 +55,12 @@ import { changelogSettingsSection } from './src/app/settings/changelogSettingsSe
 import { hotkeySettingsSection, onboardingSettingsSection } from './src/app/settings/hotkeySettingsSection';
 import { navigationSettingsSection } from './src/app/settings/navigationSettingsSection';
 import { diceSettingsSection } from './src/app/settings/diceSettingsSection';
+import { EXPERIMENTAL_SWITCHES } from './src/app/experimental/experimentalFeatures';
 import { experimentalSettingsSection } from './src/app/settings/experimentalSettingsSection';
 import { mapsSettingsSection } from './src/app/settings/mapsSettingsSection';
+import { optionalTabsSettingsSection } from './src/app/settings/optionalTabsSettingsSection';
 import { mapImageCacheSettingsSection } from './src/app/settings/mapImageCacheSettingsSection';
-import { registerDiceLookSync } from './src/app/plugin/diceLookSync';
+import { registerPieceLookSync } from './src/app/plugin/pieceLookSync';
 import { registerLookSync } from './src/app/appearance/atlasLook';
 import { LookService } from './src/app/appearance/lookService';
 import { registerAtlasApi } from './src/app/api/atlasApi';
@@ -71,11 +77,12 @@ import { EXTENSION_ATLASMAP } from './src/app/utils/sceneFiles';
 import { registerColorSwatchIcons } from './src/app/plugin/colorSwatchIcons';
 import { HeaderAutocompleteSuggest } from './src/app/plugin/HeaderAutocompleteSuggest';
 import { registerAtlasLinks } from './src/app/links/registerAtlasLinks';
-import { registerCommands } from './src/app/plugin/registerCommands';
+import { openDashboard, registerCommands } from './src/app/plugin/registerCommands';
 import { startFirstRun } from './src/app/plugin/firstRun';
+import { storeNewVaultDefaults } from './src/app/plugin/newVaultDefaults';
 import { registerArmarium } from './src/app/plugin/armarium';
+import { registerCharacterInventories } from './src/app/plugin/characterInventories';
 import { CampaignFiles } from './src/app/campaigns/CampaignFiles';
-import { CampaignBooks } from './src/app/campaigns/players/CampaignBooks';
 import { CampaignPlayers } from './src/app/campaigns/players/CampaignPlayers';
 import { releaseMapPictures } from './src/app/react/components/dashboard/mapPicture';
 import { PlayedRules } from './src/app/campaigns/playedRules';
@@ -109,8 +116,7 @@ import { DiceSetFiles } from './src/app/services/diceSets/DiceSetFiles';
 import { registerChromeVisibility } from './src/app/plugin/chromeVisibility';
 import { registerObsidianSyncNotice } from './src/app/plugin/obsidianSyncNotice';
 import { registerVaultSync } from './src/app/plugin/vaultSync';
-import { ChangelogService } from './src/app/changelog/ChangelogService';
-import { registerUpdateWatch } from './src/app/updates/registerUpdateWatch';
+import { registerUpdates, type Updates } from './src/app/updates/registerUpdates';
 import { warnOfPartUpdate } from './src/app/updates/updateNotice';
 import { AtlasErrorLog } from './src/app/support/errorLog';
 import { IssueReporter } from './src/app/support/IssueReporter';
@@ -138,7 +144,6 @@ import { registerUnsupportedDevice } from './src/app/plugin/unsupportedDevice';
 // styles.css in import order, so where a look and a plugin rule are equally specific the look wins, as it did
 // when it was a theme loaded after the plugin's styles.
 import './styles/looks/atlas-looks.css';
-
 declare const __ATLAS_RELEASE_BUILD__: boolean;
 
 export default class AtlasVTTPlugin extends Plugin {
@@ -150,7 +155,7 @@ export default class AtlasVTTPlugin extends Plugin {
   /** Opened by each view for its scene browser. */
   public globalAssetManager!: GlobalAssetManagerService;
   private imageDisplayService!: ImageDisplayService;
-  private changelogService: ChangelogService | undefined;
+  private updates: Updates | undefined;
   private looks: LookService | undefined;
   /** What other plugins may call (`src/app/api`), while Atlas runs. */
   public api: AtlasApi | undefined;
@@ -160,7 +165,7 @@ export default class AtlasVTTPlugin extends Plugin {
     return presentedSceneOf(this.app);
   }
 
-  /** The online table's log for other plugins (post, roll, prompt for rolls, hear entries); null while online play is switched off. */
+  /** The online table's log for other plugins (post, roll, prompt for rolls, hear entries); null where online play does not run. */
   get tableChat(): TableChat | null {
     return this.onlinePlay?.chat() ?? null;
   }
@@ -194,7 +199,7 @@ export default class AtlasVTTPlugin extends Plugin {
     // A tablet's keyboard rises over the window: what is placed and typed into stays in the part still seen.
     registerKeyboardViewport(this);
     // Before notes render at startup: the dice in their text roll with Atlas.
-    registerNoteDiceRolling(this);
+    const noteRolls = registerNoteDiceRolling(this);
     // Record errors from the very start so startup problems can be reported too.
     const errorLog = new AtlasErrorLog();
     this.register(errorLog.attach());
@@ -222,9 +227,7 @@ export default class AtlasVTTPlugin extends Plugin {
     // Who plays a campaign online is its players file, read once the campaigns are.
     const campaignPlayers = CampaignPlayers.open(this.app);
     void campaignsRead.then(() => campaignPlayers.whenLoaded()).catch((error: unknown) => console.error('[Atlas] Reading the campaigns\' players failed:', error));
-    // The books of their characters are a campaign file too.
-    const campaignBooks = CampaignBooks.open(this.app);
-    void campaignsRead.then(() => campaignBooks.whenLoaded()).catch((error: unknown) => console.error('[Atlas] Reading the campaigns\' books failed:', error));
+    registerCharacterInventories(this, campaignsRead);
     // The campaign this device plays records the scenes its map views open.
     this.register(recordCampaignPlay(this.app, campaignFiles, campaignsRead));
     // And keeps one set of values for each of its player characters, shared by every map view.
@@ -269,11 +272,12 @@ export default class AtlasVTTPlugin extends Plugin {
       throw error;
     }
     // Before the first await, so notes restored at startup draw their statblock fence.
-    registerStatblockFence(this, (path) => { editInStatblockPane(this.app, path, { collectionId: null, from: 'note' }); });
+    registerStatblockFence(this, { onEdit: (path) => { editInStatblockPane(this.app, path, { collectionId: null, from: 'note' }); }, rolls: noteRolls });
     // A native statblock note is frontmatter alone: its link preview shows its card.
-    registerStatblockLinkPreview(this);
+    registerStatblockLinkPreview(this, noteRolls);
     // Statblock edits reach their notes before a window closes or Obsidian quits.
     registerNoteWriterFlush(this);
+    registerWidgetTimerQuit(this);
     // A template's note moves and goes with its template file.
     this.register(followTemplateBodies(this.app));
     // The template gallery and the layout import report go with their window, and with Atlas.
@@ -281,26 +285,22 @@ export default class AtlasVTTPlugin extends Plugin {
 
     await storageReady;
     await this.settingsService.initialize();
+    await storeNewVaultDefaults(this.settingsService, await existingInstallation);
     if (this.unloaded) return;
-    registerDiceLookSync(this, this.settingsService);
+    registerPieceLookSync(this, this.settingsService);
     const looks = LookService.forApp(this.app, this.settingsService);
     this.looks = looks;
     looks.reconcileAtStart();
     registerLookSync(this, looks);
-    registerAtlasApi(this);
+    this.globalAssetManager = new GlobalAssetManagerService(this.app);
+    registerAtlasApi(this, { openAssetManager: (tab, show) => this.globalAssetManager.open(tab, show), openStartPage: () => openDashboard(this), rollOffMap: noteRolls });
     this.registerStatblockPanels();
     const installed = await existingInstallation;
     if (this.unloaded) return;
-    const changelogService = new ChangelogService(this.app, this.settingsService, {
-      installedVersion: this.manifest.version,
-      existingInstallation: installed,
-      releaseBuild: __ATLAS_RELEASE_BUILD__,
-    });
-    this.changelogService = changelogService;
-    this.addCommand({ id: 'view-changelog', name: t('command.viewChangelog'), callback: () => changelogService.open() });
-    const updateWatch = registerUpdateWatch(this, this.settingsService);
+    const updates = registerUpdates(this, this.settingsService, { existingInstallation: installed, releaseBuild: __ATLAS_RELEASE_BUILD__ });
+    this.updates = updates;
+    this.addCommand({ id: 'view-changelog', name: t('command.viewChangelog'), callback: () => updates.service.open() });
 
-    this.globalAssetManager = new GlobalAssetManagerService(this.app);
     this.imageDisplayService = new ImageDisplayService(this.app);
     this.addCommand({
       id: 'create-map-from-image',
@@ -310,7 +310,7 @@ export default class AtlasVTTPlugin extends Plugin {
     this.imageDisplayService.registerImageAction({ title: 'Create Atlas map…', icon: 'map', run: (file) => void createMapFromImage(this.app, file) });
 
     const account = registerAtlasAccount(this);
-    const onlinePlay = registerOnlinePlay(this, this.settingsService, account);
+    const onlinePlay = registerOnlinePlay(this, account);
     this.onlinePlay = onlinePlay;
     this.addSettingTab(new AtlasSettingTab(this.app, this, () => [
       navigationSettingsSection(this.settingsService, FingerSettings.forApp(this.app), zoomButtonsRow(this.app)),
@@ -319,12 +319,13 @@ export default class AtlasVTTPlugin extends Plugin {
       ...(isDesktopApp() ? [soundRemoteSettingsSection(soundRemote)] : []),
       mapsSettingsSection(this.settingsService),
       mapImageCacheSettingsSection(() => TesseraDecoderClient.forApp(this.app)),
+      optionalTabsSettingsSection(this.settingsService),
       hotkeySettingsSection(this.settingsService),
       onboardingSettingsSection(this.settingsService),
-      changelogSettingsSection(this.settingsService, changelogService, this.manifest.version, updateWatch),
+      changelogSettingsSection(this.settingsService, updates, this.manifest.version),
       accountSettingsSection(account),
       ...onlinePlay.settingsSections(),
-      experimentalSettingsSection(this.settingsService),
+      ...(EXPERIMENTAL_SWITCHES.length > 0 ? [experimentalSettingsSection(this.settingsService)] : []),
       supportSettingsSection(issueReporter),
     ]));
     this.registerEditorSuggest(new HeaderAutocompleteSuggest(this.app));
@@ -345,7 +346,7 @@ export default class AtlasVTTPlugin extends Plugin {
       this.imageDisplayService.registerContextMenu();
       registerChromeVisibility(this);
       warnOfPartUpdate(this.manifest.version);
-      runInBackground(existingInstallation.then((existing) => { if (!this.unloaded) startFirstRun(this, this.settingsService, existing, () => this.changelogService?.showUpdates()); }), 'Welcoming the GM');
+      runInBackground(existingInstallation.then((existing) => { if (!this.unloaded) startFirstRun(this, this.settingsService, existing, () => this.updates?.service.start()); }), 'Welcoming the GM');
       runInBackground(addStarterTokens(this.app, AssetService.getInstance(this.app), this.settingsService), 'Adding the starter tokens');
       runInBackground(this.carryOverTokenBars(), 'Carrying over the token bar settings');
       runInBackground(migrateLegacySnapshots(this.app, AssetService.getInstance(this.app)), 'Moving scene snapshots into their collections');
@@ -383,14 +384,12 @@ export default class AtlasVTTPlugin extends Plugin {
   onunload(): void {
     this.unloaded = true;
     if (this.unsupported) return;
-    this.changelogService?.destroy();
     void this.settingsService?.saveSettingsNow();
     // Disabling Atlas gives the GM their theme back; a reload or an update keeps the look.
     this.looks?.restoreOnDisable(this.manifest.id);
     LookService.release(this.app);
     SystemPresetFiles.release(this.app);
     PlayedRules.release(this.app);
-    CampaignBooks.release(this.app);
     CampaignPlayers.release(this.app);
     CampaignFiles.release(this.app);
     QuestIndex.release(this.app);
@@ -406,6 +405,7 @@ export default class AtlasVTTPlugin extends Plugin {
     this.imageDisplayService?.destroy();
     PlayerLootDisplay.get().dispose();
     LootHistoryStore.release(this.app);
+    CollectionItemPool.release(this.app);
     PlayerWindowService.getInstance()?.destroy(false);
     this.globalAssetManager?.close();
     // The asset manager only starts to close here; its overlay's class must not outlive the plugin.
@@ -418,7 +418,9 @@ export default class AtlasVTTPlugin extends Plugin {
     ScenePrebuildClient.release(this.app);
     DungeonWorkerClient.release(this.app);
     MosaicCanvasService.release(this.app);
+    clearVaultImageThumbnails();
     disposeImageProcessing();
+    disposeRingPanel();
     disposeSpectralEngine();
     releaseAssetWorkers();
     // Last: what is still mounted in the hosts goes with them.

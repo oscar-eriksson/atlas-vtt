@@ -1,6 +1,8 @@
 import type { Asset, MapAsset } from '../AssetService';
 import { collectionIdOfPath } from '../assetPaths';
+import { parseGroupTokenRefs, withTokenRefsIn } from '../assetMetadataGuards';
 import { isRecord, isStringArray } from '../../utils/guards';
+import { withReadLook } from '../../tokenLooks/readLook';
 
 /** The key under which a record file keeps the asset record, beside the payload older versions read. */
 export const RECORD_KEY = 'atlasRecord';
@@ -130,14 +132,18 @@ function assetFromEnvelope(envelope: Record<string, unknown>, payload: Record<st
   };
   const type = typeof fields.type === 'string' ? fields.type : '';
   if (type !== 'token' && type !== 'note') record.filePath = path;
+  const isGroup = type === 'encounter' || type === 'player';
+  if (isGroup && 'tokens' in record) record.tokens = parseGroupTokenRefs(record.tokens, path);
   if (PAYLOAD_TYPES.has(type)) {
-    record.data = payload;
+    const data = isGroup ? withTokenRefsIn(payload, path) : payload;
+    record.data = data;
     for (const key of MIRRORED_FIELDS[type] ?? []) {
-      if (!(key in record) && key in payload) record[key] = payload[key];
+      if (!(key in record) && key in data) record[key] = data[key];
     }
   }
-  if ((type === 'encounter' || type === 'player') && !Array.isArray(record.tokens)) record.tokens = [];
-  return isAssetRecord(record) ? record : null;
+  if (isGroup && !Array.isArray(record.tokens)) record.tokens = [];
+  if (!isAssetRecord(record)) return null;
+  return record.type === 'token' ? withReadLook(record) : record;
 }
 
 /** Reads a record file; null when it is no JSON object. */

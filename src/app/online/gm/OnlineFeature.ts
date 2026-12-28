@@ -29,6 +29,7 @@ import { imageDisplayChanged } from '../../services/imageDisplayChanges';
 import { PlayerLootDisplay } from '../../services/PlayerLootDisplay';
 import { copyText } from './dock/dockDom.ts';
 import { onlineApi } from './dock/panelModel.ts';
+import { visionShared } from './atlasLighting.ts';
 import type { OnlineCommandId } from './onlineCommands.ts';
 import { OnlineControl } from './OnlineControl.ts';
 import type { OnlineDataFile } from './onlineData.ts';
@@ -39,7 +40,6 @@ import { appCampaigns, playedSeats, playSavedTable, type TableCampaigns } from '
 import { carryAssignmentsOver, readLegacyAssignments } from './legacyAssignments.ts';
 import { NO_ASSIGNMENTS, type TokenAssignments } from '../../campaigns/players/tokenAssignments';
 import { appCampaignChoices } from './campaignChoices.ts';
-import { DASHBOARD_VIEW_TYPE } from '../../dashboard-view';
 import { DEFAULT_SETTINGS, onlineSettingsSections, readSettings, type OnlineSettings } from './settings.ts';
 import { t } from '../../i18n';
 import { nameAnnotationAuthors } from '../../annotations/annotationAuthors';
@@ -47,6 +47,7 @@ import { secretSaltStore } from './account/saltStore.ts';
 import { AssetSalt } from './assets/assetSalt.ts';
 import { AssetStoreClient } from './assets/storeClient.ts';
 import { RELAY_ORIGIN } from './servers.ts';
+import { keepBookDeletes } from './savedBooks/bookDeletes.ts';
 import type { HostAccount } from './tableStart.ts';
 import { tableControlsStore } from '../../stores/tableControlsStore';
 import { AtlasGmScreen } from '../gmScreen/AtlasGmScreen.ts';
@@ -62,7 +63,7 @@ const tokensText = (count: number): string => t('online.tokens', { count });
 
 /**
  * Online play: shares the scene of an Atlas map tab with players in their browsers. A child of the
- * plugin, loaded while the GM has online play switched on. Nothing connects until the GM starts a table.
+ * plugin, loaded with it where online play can run. Nothing connects until the GM starts a table.
  */
 export class OnlineFeature extends Component {
   settings: OnlineSettings = { ...DEFAULT_SETTINGS };
@@ -169,10 +170,11 @@ export class OnlineFeature extends Component {
     }, version, () => version);
     this.register(diagnostics.listen(window));
     const data = await this.data.read();
-    // Switched off while the data was read: nothing more is set up.
+    // Unloaded while the data was read: nothing more is set up.
     if (!this.live) return;
     this.settings = readSettings(data);
     this.ready = true;
+    this.register(keepBookDeletes(this.account, { read: () => this.settings.bookDeletes, write: (deletes) => void ((this.settings.bookDeletes = deletes), this.saveSettings()) }));
     const record = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
     this.gmScreen = new AtlasGmScreen(this.app, readGmScreenRecord(record.gmScreen), this.host(), this.account, () => void this.saveSettings());
     const campaigns = this.campaigns();
@@ -220,18 +222,17 @@ export class OnlineFeature extends Component {
     });
     this.register(() => loot.setOutlet(null));
     const docks = new DockMounts(this.app.workspace, {
-      api: onlineApi(this.online, () => images.hide()),
+      api: onlineApi(this.online, () => images.hide(), visionShared(this.app)),
       account: this.account,
       campaigns: appCampaignChoices(this.app),
-      openCampaigns: () => void this.app.workspace.getLeaf(true).setViewState({ type: DASHBOARD_VIEW_TYPE, active: true }),
       imageSrc: gmImageSrc(this.app),
       feedback: diagnostics,
       opened: (leaf) => logs.close(leaf),
     });
     this.docks = docks;
-    // The table's log, where Atlas's dice log opens on the tab players see.
+    // The table's log, where Atlas's dice log opens on the tab players see, else on the one the GM looks at.
     const logs = new LogMounts({
-      table: () => this.online.table,
+      table: () => this.online.table, front: () => activeAtlasLeaf(this.app),
       imageSrc: gmImageSrc(this.app),
       opened: (leaf) => docks.dockOf(leaf)?.makeWay(),
       openNote: (link, sourcePath) => runInBackground(openPinNote(this.app, link, true, sourcePath), `Opening ${link}`, 'Could not open the found note'),

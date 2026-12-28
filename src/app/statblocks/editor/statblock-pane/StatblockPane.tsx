@@ -10,8 +10,9 @@ import { MorePropertiesTray } from './MorePropertiesTray';
 import { PaneCanvas } from './PaneCanvas';
 import { PaneDiceRolls } from './PaneDiceRolls';
 import { PaneHandles } from './PaneHandles';
-import { NewerTemplateBar, NoteDeletedBar, NotNativeState, TemplateMissingBar, UnreadableState, WriteProblemBar } from './PaneStates';
+import { NoteDeletedBar, NotNativeState, TemplateMissingBar, UnreadableState, WriteProblemBar } from './PaneStates';
 import type { StatblockPaneProps } from './paneTypes';
+import type { ValueWriter } from '../paneServices';
 import { StatblockCardMenu } from './StatblockCardMenu';
 import { statblockMenuEntries } from './statblockMenu';
 import { usePaneCollection } from './usePaneCollection';
@@ -45,6 +46,8 @@ export function StatblockPane(props: StatblockPaneProps): React.JSX.Element {
 
   useEffect(() => setWriteProblem(null), [notePath]);
 
+  const writeValues = useCallback<ValueWriter>((patches) => services.writer.write(notePath, patches), [services.writer, notePath]);
+
   // "Duplicate template" (§5.5): the one explicit way to a copy for one statblock; it opens in the template editor.
   const { editTemplate } = actions;
   const duplicate = useCallback((): void => {
@@ -58,7 +61,7 @@ export function StatblockPane(props: StatblockPaneProps): React.JSX.Element {
   const applyTemplate = useCallback((templateId: TemplateId): void => {
     setChoosing(false);
     void services.writer.write(notePath, [templateKeyPatch(note.record, templateId)]).then((outcome) => {
-      setWriteProblem(outcome.conflicts.length ? 'the note\'s template changed meanwhile.' : outcome.problem);
+      setWriteProblem(outcome.problem ?? (outcome.conflicts.length ? 'the note\'s template changed meanwhile.' : null));
     });
   }, [services, notePath, note.record]);
 
@@ -74,7 +77,7 @@ export function StatblockPane(props: StatblockPaneProps): React.JSX.Element {
     note,
     paneTemplate,
     // A built-in opens too: the editor saves its changes as a new template, which this note then uses.
-    editTemplate: editTemplate && templateId && paneTemplate.status !== 'newer' ? () => editTemplate(templateId, collectionId, notePath) : undefined,
+    editTemplate: editTemplate && templateId ? () => editTemplate(templateId, collectionId, notePath) : undefined,
     changeTemplate: () => setChoosing(true),
     duplicateTemplate: entry && editTemplate ? duplicate : undefined,
     showProperties: !props.propertiesShown ? actions.showProperties : undefined,
@@ -83,7 +86,7 @@ export function StatblockPane(props: StatblockPaneProps): React.JSX.Element {
   const body = ((): React.ReactNode => {
     switch (note.kind) {
       case 'loading': return <StatblockSkeleton className="atlas-sb-pane-card" />;
-      case 'unreadable': return <UnreadableState line={note.snapshot.problem?.line ?? null} />;
+      case 'unreadable': return <UnreadableState problem={note.snapshot.problem?.message ?? null} onShowProperties={!props.propertiesShown ? actions.showProperties : undefined} />;
       case 'fantasy': case 'none': return <NotNativeState />;
       case 'atlas': case 'deleted': break;
     }
@@ -92,7 +95,6 @@ export function StatblockPane(props: StatblockPaneProps): React.JSX.Element {
       <>
         {note.kind === 'deleted' && <NoteDeletedBar />}
         {paneTemplate.status === 'missing' && note.templateId && <TemplateMissingBar templateId={note.templateId} onChoose={() => setChoosing(true)} />}
-        {paneTemplate.status === 'newer' && <NewerTemplateBar />}
         {writeProblem && <WriteProblemBar problem={writeProblem} />}
       </>
     );
@@ -103,7 +105,7 @@ export function StatblockPane(props: StatblockPaneProps): React.JSX.Element {
           // One editing session per note: what was typed for a note is written to that note, never the next one.
           key={notePath}
           app={app}
-          services={services}
+          writeValues={writeValues}
           notePath={notePath}
           collectionId={collectionId}
           template={paneTemplate.template}

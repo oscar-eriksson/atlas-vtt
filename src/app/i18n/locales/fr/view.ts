@@ -8,7 +8,7 @@ export const view: Translation = {
   'view.zoomIn': 'Zoom avant',
   'view.zoomOut': 'Zoom arrière',
   'view.pathCopied': 'Chemin du fichier copié dans le presse-papiers',
-  'view.rename': 'Renommer…',
+  'view.rename': 'Renommer',
   'view.reveal': 'Afficher dans l\'explorateur de fichiers',
   'view.splitDown': 'Diviser vers le bas',
   'view.splitRight': 'Diviser vers la droite',
@@ -23,4 +23,5 @@ export const view: Translation = {
   'view.playerTitle': 'Vue joueurs : {name}',
   'view.playerDefault': 'Vue joueurs',
   'view.noGraphics': 'Atlas a besoin de l\'accélération graphique pour dessiner les cartes. Activez l\'accélération matérielle dans les paramètres généraux d\'Obsidian, ou vérifiez vos pilotes graphiques.',
+  'view.noGraphicsHelp': 'Dépannage graphique',
 };

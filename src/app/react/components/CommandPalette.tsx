@@ -16,7 +16,6 @@ import {
   FlaskConical,
   Grid,
   Settings,
-  Pause,
   MonitorUp,
   MonitorPlay,
   AppWindow,
@@ -31,17 +30,13 @@ import { runInBackground } from '../../utils/backgroundTask';
 import { viewedLevelId } from '../../levels/sceneLevels';
 import { CoinIcon } from './CoinIcon';
 
-import { useStore } from 'zustand';
 import { useAtlasStore, useViewStoreHook } from '../ViewStoreContext';
 import { useAtlasUI } from '../root/AtlasUIContext';
 import { PlayerWindowService } from '../../services/PlayerWindowService';
 import { SettingsService } from '../../services/SettingsService';
-import { toggleTablePause } from '../../services/tableControls';
-import { tableControlsStore } from '../../stores/tableControlsStore';
 import { openPlayerWindow, presentActiveTab } from '../../services/PlayerWindowPresenter';
 import { desktopOnly, isDesktopApp } from '../../platform/desktopOnly';
 import { toggleTableMode } from '../../tableMode/viewTableMode';
-import { playerWindowStore } from '../../stores/playerWindowStore';
 import { debounce } from '../../../utils/debounce';
 import { cn } from '../../../utils/cn';
 import { isShortcutScopeActive } from '../../utils/activeLeafGuard';
@@ -56,6 +51,7 @@ import { WidgetSettingsPanel } from './command-palette/WidgetSettingsPanel';
 import { PlayerViewSettingsPanel } from './command-palette/PlayerViewSettingsPanel';
 import { searchOptions } from './command-palette/paletteSearch';
 import { DiceSettingsPanel } from './command-palette/DiceSettingsPanel';
+import { EXPERIMENTAL_SWITCHES } from '../../experimental/experimentalFeatures';
 import { ExperimentalFeaturesPanel } from './command-palette/ExperimentalFeaturesPanel';
 import { AppearancePanel } from './command-palette/AppearancePanel';
 import { GraphicsPanel } from './command-palette/GraphicsPanel';
@@ -80,9 +76,11 @@ import { mapTourCommand } from './command-palette/mapTourCommand';
 import { useDicePreviewWarmUp } from '../hooks/useDicePreviews';
 import { docsCommand } from './command-palette/docsCommand';
 import { armariumCommand } from './command-palette/armariumCommand';
+import { sidekickCommand } from './command-palette/sidekickCommand';
+import { openSidekick, sidekickAvailable } from '../../online/gmScreen/openSidekick';
+import { usePauseCommand } from './command-palette/pauseCommand';
 import { isSettingsPanelId, type CommandOption, type SettingsPanelId } from './command-palette/types';
 import { t, tPointer } from '../../i18n';
-import { showNotice } from '../../ui/notice';
 
 /** Where the palette stands, and the width of the frame it stands in (its centre is the settings pages' centre). */
 type PalettePlace = PalettePosition & { frameWidth: number };
@@ -135,9 +133,7 @@ export function CommandPalette({ isOpen, onClose, toolbarRef, onCustomizeToolbar
   const ui = useAtlasUI();
   const { app, view } = ui;
   useDicePreviewWarmUp(app ?? undefined, isOpen);
-  const isWindowFrozen = useStore(playerWindowStore, (s) => s.isFrozen);
-  const isTablePaused = useStore(tableControlsStore, (s) => s.paused);
-  const isPlayerWindowFrozen = isWindowFrozen || isTablePaused;
+  const pauseCommand = usePauseCommand();
   const isPlayerMode = view?.isInPlayerMode?.() ?? false;
   const setPlayerMode = (mode: boolean): void => view?.setPlayerMode?.(mode);
 
@@ -408,22 +404,7 @@ export function CommandPalette({ isOpen, onClose, toolbarRef, onCustomizeToolbar
       isActive: isPlayerMode,
     },
     // The player window needs a second window: desktop only
-    ...desktopOnly<CommandOption>({
-      id: "freeze-player-camera",
-      icon: <Pause />,
-      label: t('palette.freezePlayerCamera'),
-      section: "mode",
-      action: () => {
-        if (PlayerWindowService.getInstance()?.isWindowOpen() || tableControlsStore.getState().online) {
-          toggleTablePause();
-        } else {
-          showNotice(t('palette.noPlayerWindow'));
-        }
-      },
-      isToggle: true,
-      isActive: isPlayerWindowFrozen,
-    },
-    {
+    ...desktopOnly<CommandOption>(pauseCommand, {
       id: "toggle-pin-names",
       icon: <MapPin />,
       label: t('palette.togglePinNames'),
@@ -619,12 +600,12 @@ export function CommandPalette({ isOpen, onClose, toolbarRef, onCustomizeToolbar
         },
       ],
     },
-    {
+    ...(EXPERIMENTAL_SWITCHES.length > 0 ? [{
       id: "experimental-features",
       icon: <FlaskConical />,
       label: t('settings.experimental.heading'),
       keywords: ["beta", "feature", "dynamic lighting", "walls", "lights", "vision"],
-      section: "settings",
+      section: "settings" as const,
       hasSubmenu: true,
       submenu: [
         {
@@ -635,10 +616,11 @@ export function CommandPalette({ isOpen, onClose, toolbarRef, onCustomizeToolbar
           hasSubmenu: false,
         },
       ],
-    },
+    }] : []),
     ...(onCustomizeToolbar ? [customizeToolbarCommand(() => onCustomizeToolbar(choosingByKeyboard.current), onClose)] : []),
     docsCommand(() => store.getState().setDocsOpen(true), onClose),
     armariumCommand(() => store.getState().openArmarium(), onClose),
+    ...(sidekickAvailable() ? [sidekickCommand(() => openSidekick(store), onClose)] : []),
   ];
 
   // Derive rows from current state so open-menu toggles stay in sync.
@@ -690,7 +672,7 @@ export function CommandPalette({ isOpen, onClose, toolbarRef, onCustomizeToolbar
     if (!isOpen) return;
     setSearchQuery("");
     setActiveTab("all");
-    // A page asked for with the opening (a menu's "Graphics settings…" row) is opened in place of the list.
+    // A page asked for with the opening (a menu's "Graphics settings" row) is opened in place of the list.
     const page = store.getState().commandPalettePage;
     setActiveSubmenu(isSettingsPanelId(page) ? page : null);
     setSubmenuOptions([]);
@@ -887,8 +869,8 @@ export function CommandPalette({ isOpen, onClose, toolbarRef, onCustomizeToolbar
 
     const isOutsidePress = (target: Element | null): boolean => {
       if (target?.closest?.('.atlas-onboarding-overlay')) return false;
-      // Dialogs opened from a page (naming or deleting a snapshot) and the map picker sit outside the palette.
-      if (target?.closest?.('.atlas-text-dialog-backdrop, .atlas-map-picker-container')) return false;
+      // Dialogs opened from a page (naming or deleting a snapshot), the map picker and Appearance's ring panel sit outside the palette.
+      if (target?.closest?.('.atlas-text-dialog-backdrop, .atlas-map-picker-container, .atlas-ring-popover')) return false;
 
       // Don't close if clicking on Obsidian menu elements
       if (target?.closest?.('.menu') ||

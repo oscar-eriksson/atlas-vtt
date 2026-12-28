@@ -333,7 +333,7 @@
 .atlas-sound-shots {
   margin-bottom: $card-inset;
   padding: $card-inset;
-  border: 1px dashed transparent;
+  border: 1px solid transparent;
   border-radius: $radius-m;
 
   &[data-drop-target] {

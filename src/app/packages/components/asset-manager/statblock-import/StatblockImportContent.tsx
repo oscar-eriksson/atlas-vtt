@@ -1,5 +1,5 @@
 import './statblock-import.scss';
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { App } from 'obsidian';
 import { Search } from 'lucide-react';
 import { ObsidianMenuDropdown } from '../../shared/ObsidianMenuDropdown';
@@ -11,6 +11,7 @@ import { statblockPreviewImages } from '../token-creator/statblockPreviewImages'
 import type { PreviewImage } from '../token-creator/types';
 import type { StatblockImportCandidate } from '../../../../services/statblockImportCandidates';
 import { importGroupCounts, importGroupOf, STATBLOCK_IMPORT_GROUPS, type StatblockImportGroup } from '../../../../services/statblockImportGroups';
+import { VaultImageThumbnails } from '../vault-images/vaultImageThumbnails';
 import { StatblockList } from './StatblockList';
 import { Skeleton, SkeletonGroup, skeletonTextWidth } from '../../primitives/Skeleton';
 import { t } from '../../../../i18n';
@@ -37,14 +38,17 @@ function ScanSkeleton(): React.JSX.Element {
 
 interface Props {
   app: App;
+  collection?: string;
   queuedPaths: readonly string[];
   onAdd: (images: PreviewImage[]) => void;
   onClose: () => void;
   controller: AbortController;
   onRunningChange?: (running: boolean) => void;
 }
-export function StatblockImportContent({ app, queuedPaths, onAdd, onClose, controller, onRunningChange }: Props): React.JSX.Element {
+export function StatblockImportContent({ app, collection, queuedPaths, onAdd, onClose, controller, onRunningChange }: Props): React.JSX.Element {
   const importer = useMemo(() => new StatblockTokenImportService(app), [app]);
+  const thumbnails = useMemo(() => new VaultImageThumbnails(app), [app]);
+  useEffect(() => () => thumbnails.dispose(), [thumbnails]);
   const [rows, setRows] = useState<StatblockImportCandidate[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState('');
@@ -68,25 +72,49 @@ export function StatblockImportContent({ app, queuedPaths, onAdd, onClose, contr
     setLoading(true);
     setError('');
     clearScan();
-    void importer.scan(controller.signal, reportScan).then(next => {
+    void importer.scan(controller.signal, reportScan, collection).then(next => {
       if (!mounted || controller.signal.aborted) return;
       setRows(next);
       setLayout('');
-      setSelected(new Set(next.filter(row => row.status === 'ready' && !queuedRef.current.has(row.path)).map(row => row.path)));
+      setSelected(new Set(next.filter(row => row.status === 'ready' && !row.otherCollections?.length && !queuedRef.current.has(row.path)).map(row => row.path)));
     }).catch((reason: unknown) => {
       if (mounted) setError(reason instanceof Error ? reason.message : t('sbImport.scanFailed'));
     }).finally(() => { if (mounted) setLoading(false); });
     return () => { mounted = false; };
-  }, [app, importer, controller, scanVersion, clearScan, reportScan]);
+  }, [app, importer, controller, collection, scanVersion, clearScan, reportScan]);
 
-  const scopedRows = rows.filter(row => !layout || (row.layoutName ?? t('sbImport.unspecified')) === layout);
-  const selectedRows = scopedRows.filter(row => selected.has(row.path) && !queued.has(row.path));
-  const filtered = scopedRows.filter(row => (!group || importGroupOf(row.status) === group) && `${row.name} ${row.path}`.toLowerCase().includes(query.toLowerCase()));
-  const counts = importGroupCounts(scopedRows);
+  const unspecified = t('sbImport.unspecified');
+  const layoutOptions = useMemo(() => Object.fromEntries<string>([
+    ['', t('sbImport.allLayouts')] as const,
+    ...[...new Set(rows.map(row => row.layoutName ?? unspecified))].sort().map(name => [name, name] as const),
+  ]), [rows, unspecified]);
+  const scopedRows = useMemo(
+    () => (layout ? rows.filter(row => (row.layoutName ?? unspecified) === layout) : rows),
+    [rows, layout, unspecified],
+  );
+  const indexedRows = useMemo(
+    () => scopedRows.map(row => ({ row, search: `${row.name} ${row.path}`.toLowerCase() })),
+    [scopedRows],
+  );
+  const counts = useMemo(() => importGroupCounts(scopedRows), [scopedRows]);
+  const selectedRows = useMemo(
+    () => scopedRows.filter(row => selected.has(row.path) && !queued.has(row.path)),
+    [scopedRows, selected, queued],
+  );
+  const filtered = useMemo(() => {
+    const needle = query.toLowerCase();
+    const inGroup = (row: StatblockImportCandidate): boolean => !group || importGroupOf(row.status) === group;
+    if (!needle) return group ? scopedRows.filter(inGroup) : scopedRows;
+    const matches: StatblockImportCandidate[] = [];
+    for (const entry of indexedRows) {
+      if (entry.search.includes(needle) && inGroup(entry.row)) matches.push(entry.row);
+    }
+    return matches;
+  }, [scopedRows, indexedRows, query, group]);
   const disabled = loading || running;
-  const toggle = (path: string): void => {
+  const toggle = useCallback((path: string): void => {
     setSelected(current => { const next = new Set(current); if (next.has(path)) next.delete(path); else next.add(path); return next; });
-  };
+  }, []);
   const startImport = async (): Promise<void> => {
     if (running || !selectedRows.length) return;
     setRunning(true);
@@ -136,10 +164,7 @@ export function StatblockImportContent({ app, queuedPaths, onAdd, onClose, contr
                 onChange={setLayout}
                 disabled={disabled}
                 placeholder={t('sbImport.allLayouts')}
-                options={Object.fromEntries<string>([
-                  ['', t('sbImport.allLayouts')] as const,
-                  ...[...new Set(rows.map(row => row.layoutName ?? t('sbImport.unspecified')))].sort().map(name => [name, name] as const),
-                ])}
+                options={layoutOptions}
               />
             </div>
             <div className="atlas-statblock-import__controls">
@@ -151,7 +176,7 @@ export function StatblockImportContent({ app, queuedPaths, onAdd, onClose, contr
               <span>{selectedRows.length} selected</span>
             </div>
             {filtered.length > 0
-              ? <StatblockList app={app} rows={filtered} selected={selected} queued={queued} disabled={disabled} scrollElement={scrollElement} onToggle={toggle} />
+              ? <StatblockList app={app} rows={filtered} selected={selected} queued={queued} disabled={disabled} scrollElement={scrollElement} thumbnails={thumbnails} onToggle={toggle} />
               : <p>{query || group ? t('sbImport.noMatch') : t('sbImport.noneFoundInVault')}</p>}
           </>
         )}

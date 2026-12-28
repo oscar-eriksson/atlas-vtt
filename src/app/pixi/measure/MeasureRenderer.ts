@@ -21,7 +21,7 @@ import { MeasurePartsVisibility, type MeasurePlayersView } from '../measureParts
 import type { LayerVisibility } from '../playerSafeFrame';
 import type { ViewPlayback } from '../liquids/viewLiquids';
 import { cssColorToHexNumber, getObsidianAccentColor } from '../utils/colorUtils';
-import { watchDarkTheme } from '../utils/canvasBadgeColors';
+import { watchCanvasTheme } from '../utils/canvasBadgeColors';
 import { watchSquareCorners } from '../utils/squareCorners';
 import { viewportDocument } from '../utils/viewportDocument';
 import type { MeasureLook } from './DrawnMeasure';
@@ -177,7 +177,7 @@ export class MeasureRenderer {
       this.stops.push(() => this.viewport.off(event, onZoom));
     }
     const { body } = viewportDocument(this.viewport);
-    this.stops.push(watchDarkTheme(body, () => this.redraw()));
+    this.stops.push(watchCanvasTheme(body, () => this.redraw()));
     this.stops.push(watchSquareCorners(body, () => this.redraw()));
     this.stops.push(this.store.subscribe((state, previous) => this.follow(state, previous)));
 
@@ -229,6 +229,16 @@ export class MeasureRenderer {
   /** What the players' picture shows of the measurements: one that started on a token they do not see, or that the GM keeps to themselves, is left out. */
   public getPlayerViewLayers(seen: TokenSeen): LayerVisibility[] {
     return this.parts.playerViewLayers(seen);
+  }
+
+  /**
+   * Every measurement and range mark stands as it would at `zoom` until the returned function puts
+   * it back: the player window shows the stage through its own camera, and its lines and labels
+   * keep their size there whatever the GM's zoom.
+   */
+  public standFor(zoom: number): () => void {
+    const restores = [this.layer.standFor(zoom), this.ranges.standFor(zoom)];
+    return () => restores.forEach((restore) => restore());
   }
 
   /** The measurements as the GM view shows them, whatever the canvas shows: for a picture of the scene. */

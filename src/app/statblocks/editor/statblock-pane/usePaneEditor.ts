@@ -8,14 +8,14 @@ import { foldedIds, type FoldedBlock } from '../../render/foldRule';
 import { sheetState } from '../../render/sheetState';
 import type { ValueEditing } from '../../render/valueSlot';
 import { readField, type FieldRead, type FieldRecord } from '../../values/fieldValues';
-import type { PaneServices } from '../paneServices';
+import type { ValueWriter } from '../paneServices';
 import { sameCell } from '../table/tableHost';
 import { editableSpots, neighbourSpot, type EditableSpots } from './editableSpots';
 import { tableCell } from './tableWrites';
 import { entryList, moveEntryToPatch } from './entryPatches';
 import type { EditTarget, FieldConflict, ListMover, PaneEditController } from './paneEditContext';
 import { paneChrome } from './paneChrome';
-import { renderPaneCounters } from './PaneCounters';
+import { renderPaneCounters, renderPaneEntryUses } from './PaneCounters';
 import { renderPaneAddEntry, renderPaneEntry } from './PaneEntry';
 import { renderPaneRecovery } from './PaneRecovery';
 import { renderPaneTrack, renderPaneTracked } from './PaneTracked';
@@ -26,8 +26,9 @@ import { fieldPatches } from './valuePatches';
 
 export interface PaneEditorOptions {
   app: App;
-  services: PaneServices;
-  notePath: string;
+  /** Where an edit's patches go: the note, or the values a sheet holds. */
+  writeValues: ValueWriter;
+  notePath: string | undefined;
   collectionId: string | null;
   template: StatblockTemplate;
   record: FieldRecord;
@@ -37,6 +38,8 @@ export interface PaneEditorOptions {
   cardRef: RefObject<HTMLElement | null>;
   /** Sections folded into chips under the card: not drawn, so none of their values is a stop. */
   folded: readonly FoldedBlock[];
+  /** Sections unfolded on this card that are still empty, so they may fold back into their chips. */
+  refold: readonly FoldedBlock[];
   /** Unfolds a section in place (a chip), or folds it again once its values were cleared. */
   setUnfolded: (blockId: string, unfolded: boolean) => void;
   /** Tab past the last value, or Shift+Tab before the first. */
@@ -66,7 +69,7 @@ function inCell(target: EditTarget, spots: EditableSpots, read: (field: Template
 
 /** Rendering a value's slot never changes: what it shows comes from the controller's context. */
 const VALUE_EDITING: ValueEditing = {
-  slot: renderPaneSlot, entry: renderPaneEntry, addEntry: renderPaneAddEntry, table: renderPaneTable, counters: renderPaneCounters,
+  slot: renderPaneSlot, entry: renderPaneEntry, addEntry: renderPaneAddEntry, table: renderPaneTable, counters: renderPaneCounters, entryUses: renderPaneEntryUses,
   recovery: renderPaneRecovery, tracked: renderPaneTracked, track: renderPaneTrack,
 };
 
@@ -76,7 +79,7 @@ const VALUE_EDITING: ValueEditing = {
  * whose base is the value the edit started from.
  */
 export function usePaneEditor(options: PaneEditorOptions): PaneEditor {
-  const { app, services, notePath, collectionId, template, record, writable, pendingCommit, cardRef, folded, setUnfolded } = options;
+  const { app, writeValues, notePath, collectionId, template, record, writable, pendingCommit, cardRef, folded, refold, setUnfolded } = options;
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [conflicts, setConflicts] = useState<ReadonlyMap<FieldKey, FieldConflict>>(new Map());
   // The same set while the same sections are folded, so the card renders again only when that changes.
@@ -129,11 +132,11 @@ export function usePaneEditor(options: PaneEditorOptions): PaneEditor {
     const current = latest.current.options;
     if (!patches.length || !current.writable) return;
     const own = edit ? { base: edit.base, mine: edit.mine } : null;
-    const outcome = await sendOwnWrite(ownWrites.current, field.key, own, () => services.writer.write(notePath, patches));
-    if (outcome.conflicts.length) setConflict(field.key, { ...edit, canKeepMine: edit !== undefined });
+    const outcome = await sendOwnWrite(ownWrites.current, field.key, own, () => writeValues(patches));
+    if (outcome.conflicts.length) setConflict(field.key, { ...edit, canKeepMine: edit !== undefined && outcome.problem === null, problem: outcome.problem });
     else setConflict(field.key, null);
     current.onWriteProblem(outcome.problem);
-  }, [services, notePath, setConflict]);
+  }, [writeValues, setConflict]);
 
   const stop = useCallback((focus: boolean): void => {
     setEditing((target) => {
@@ -177,7 +180,11 @@ export function usePaneEditor(options: PaneEditorOptions): PaneEditor {
       const now = read(field);
       void write(field, fieldPatches(field.key, now, conflict.mine), { base: now.value, mine: conflict.mine });
     },
-    keepNotes: (field) => setConflict(field.key, null),
+    keepNotes: (field) => {
+      // The pane's own line gives the same reason: it goes with the answer.
+      if (latest.current.conflicts.get(field.key)?.problem) latest.current.options.onWriteProblem(null);
+      setConflict(field.key, null);
+    },
     setPending: (commit) => { pendingCommit.current = commit; },
     releasePending: (commit) => {
       if (pendingCommit.current === commit) pendingCommit.current = null;
@@ -204,6 +211,6 @@ export function usePaneEditor(options: PaneEditorOptions): PaneEditor {
     setUnfolded,
   }), [app, notePath, collectionId, spots, sheet, editing, writable, record, conflicts, read, readFresh, stop, write, setConflict, pendingCommit, folded, foldedSet, setUnfolded]);
 
-  const chrome = useMemo(() => paneChrome(spots, editing, writable, controller.start), [spots, editing, writable, controller.start]);
+  const chrome = useMemo(() => paneChrome(spots, editing, writable, controller.start, refold), [spots, editing, writable, controller.start, refold]);
   return { controller, chrome, valueEditing: VALUE_EDITING };
 }

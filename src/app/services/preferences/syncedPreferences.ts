@@ -6,6 +6,7 @@ import type { ExperimentalFeatureId } from '../../experimental/experimentalFeatu
 import { readToolbarLayout, type StoredToolbarLayout } from '../../toolbar/toolbarLayout';
 import { readDungeonGeneratorSettings } from '../../dungeons/generatorSettings';
 import { readSharedSoundRoots } from '../../soundLibrary/soundRootsStore';
+import { IRON_RING_ID } from '../../tokenLooks/builtInRings';
 import { isRecord } from '../../utils/guards';
 import { readSoundSettings } from '../soundSettings';
 import { readTableTvSettings } from '../tableTvSettings';
@@ -21,7 +22,7 @@ const flag = (key: BooleanKey, fallback: boolean): PreferenceRow<boolean> =>
   whole('synced', key, (stored) => (typeof stored === 'boolean' ? stored : fallback));
 
 /** A list of ids as stored (collection uids, offer ids); anything else reads as none. Stored only while it holds one. */
-const idList = (key: 'hiddenStarterOffers' | 'hiddenSoundOffers'): PreferenceRow<readonly string[]> =>
+const idList = (key: 'hiddenStarterOffers' | 'hiddenSoundOffers' | 'hiddenTabs'): PreferenceRow<readonly string[]> =>
   whole('synced', key, (stored) => (Array.isArray(stored) ? [...new Set(stored.filter((id): id is string => typeof id === 'string' && id !== ''))] : []), {
     encode: (ids) => ((ids as readonly string[]).length > 0 ? ids : undefined),
   });
@@ -78,6 +79,8 @@ export const SYNCED_PREFERENCES = {
   hiddenStarterOffers: idList('hiddenStarterOffers'),
   /** Ids of the Sound page's download offers the GM dismissed; the root's ⋯ menu still offers them. */
   hiddenSoundOffers: idList('hiddenSoundOffers'),
+  /** The asset manager tabs of optional modules the GM hid; hiding one uninstalls nothing. */
+  hiddenTabs: idList('hiddenTabs'),
   laserPointer: fields('synced', 'laserPointer', (stored) => resolveLaserPointerSettings(isRecord(stored) ? stored : undefined)),
   /** How rolls show: a result card, or 3D dice at double or normal speed. */
   diceDisplay: whole('synced', 'diceDisplay', (stored): DiceDisplay => (isDiceDisplay(stored) ? stored : 'full')),
@@ -95,6 +98,15 @@ export const SYNCED_PREFERENCES = {
   fogEdge: fields('synced', 'fogEdge', readFogEdge),
   /** When a dragged token shows how far it has moved: always, only while a fight runs, or never. */
   dragDistance: whole('synced', 'dragDistance', readDragDistance),
+  /**
+   * The ring tokens without a choice of their own wear: any ring's id, or null for none. An id the ring library
+   * lacks is kept (sync may bring its ring later); until then tokens wear iron.
+   */
+  tokenRing: whole('synced', 'tokenRing', (stored): string | null => (stored === null || (typeof stored === 'string' && stored !== '') ? stored : IRON_RING_ID)),
+  /** The default rings chosen last, the last of them first (null: no ring). Rings the library lacks are kept, as in `tokenRing`. */
+  recentRings: whole('synced', 'recentRings', (stored): readonly (string | null)[] => (
+    Array.isArray(stored) ? [...new Set(stored.filter((id): id is string | null => id === null || (typeof id === 'string' && id !== '')))] : []
+  )),
   /** The GM's tracker is a compact list without portraits. */
   initiativeCompact: flag('initiativeCompact', false),
   experimental,

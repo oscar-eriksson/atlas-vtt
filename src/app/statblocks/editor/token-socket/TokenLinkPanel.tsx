@@ -1,24 +1,18 @@
 import React, { useId, useMemo, useRef, useState } from 'react';
-import type { TFile } from 'obsidian';
-import { Sparkles, Unlink } from 'lucide-react';
-import { Button } from '../../../packages/components/primitives/button';
+import type { App, TFile } from 'obsidian';
 import { CloseButton } from '../../../packages/components/primitives/CloseButton';
-import { DropdownToggleRow } from '../../../packages/components/primitives/DropdownToggleRow';
 import { SegmentedControl, type SegmentedOption } from '../../../packages/components/primitives/SegmentedControl';
-import { LabelTooltip } from '../../../packages/components/primitives/tooltip';
-import { TokenPortrait } from '../../../packages/components/shared/TokenPortrait';
 import { t } from '../../../i18n';
-import type { TemplateField } from '../../model/templateTypes';
-import type { PaneEditController } from '../statblock-pane/paneEditContext';
+import { NoteTokenRows, type PanelRun } from './NoteTokenRows';
+import { TokenRingChoice } from './TokenRingChoice';
 import { TokenArtChoices, type ArtSource } from './TokenArtChoices';
-import { artFile, artSrc, isTheArt, linkToken, makeToken, setArt, setRing, shownArt, unlinkToken } from './tokenSocketActions';
+import type { TokenArtSink } from './tokenArtSink';
 import { useNoteTokens, type CardToken } from './useNoteTokens';
 
 export interface TokenLinkPanelProps {
-  pane: PaneEditController;
-  /** The Image block's field: the note's art. */
-  field: TemplateField;
-  collectionId: string | null;
+  app: App;
+  /** Where its choices go: into the note and its links, or to the plugin whose sheet it is. */
+  sink: TokenArtSink;
   /** Closes the panel; `refocus` gives focus back to the socket. */
   onClose: (refocus: boolean) => void;
   searchRef: React.RefObject<HTMLInputElement | null>;
@@ -33,29 +27,22 @@ const SOURCES: readonly SegmentedOption<ArtSource>[] = [
 const FIRST_CHOICE = '.atlas-sb-token-choice[tabindex="0"], .atlas-vault-images__card';
 
 /**
- * What the token socket opens: the tokens linked to the statblock, each
- * unlinkable and the one whose art the note shows marked; one search with the
- * Ring switch beside it; and a tab of the collection's tokens to link or of
- * the vault's images to take as the note's art.
+ * What the token socket opens: one search, and a tab of the collection's tokens or of the vault's
+ * images to take as the art; beside a note also the tokens linked to it and the ring of the token the art is
+ * (`NoteTokenRows`). What a choice does is the sink's.
  */
-export function TokenLinkPanel({ pane, field, collectionId, onClose, searchRef }: TokenLinkPanelProps): React.JSX.Element {
-  const { app } = pane;
-  const tokens = useNoteTokens(app, pane.notePath, collectionId, true);
+export function TokenLinkPanel({ app, sink, onClose, searchRef }: TokenLinkPanelProps): React.JSX.Element {
+  const note = sink.kind === 'note' ? sink : null;
+  const tokens = useNoteTokens(app, note?.notePath ?? null, sink.collectionId, true);
   const [busy, setBusy] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [source, setSource] = useState<ArtSource>('tokens');
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const art = artSrc(pane, field);
-  const shown = shownArt(pane, field);
   const linkedIds = useMemo(() => new Set(tokens.linked.map((token) => token.id)), [tokens.linked]);
-  const artImage = artFile(pane, field);
-  const framed = shown.token;
-  const canMake = tokens.loaded && tokens.linked.length === 0 && artImage !== null && collectionId !== null;
   const vault = source === 'vault';
 
-  /** Runs one action at a time; a status says what it does meanwhile. */
-  const run = (label: string, action: () => Promise<unknown>, after?: () => void): void => {
+  const run: PanelRun = (label, action, after) => {
     if (busy) return;
     setBusy(label);
     void action()
@@ -71,27 +58,9 @@ export function TokenLinkPanel({ pane, field, collectionId, onClose, searchRef }
       });
   };
 
-  const choose = (token: CardToken): void => run('Linking', async () => {
-    if (await linkToken(pane, field, token)) pane.announce(t('statblockEditor.token.linked', { name: token.name }));
-  }, () => onClose(true));
+  const choose = (token: CardToken): void => run('Linking', () => sink.chooseToken(token), () => onClose(true));
 
-  const chooseImage = (file: TFile): void => run('Setting the art', () => setArt(pane, field, file.path), () => onClose(true));
-
-  const unlink = (token: CardToken): void => run('Unlinking', async () => {
-    if (await unlinkToken(app, token)) pane.announce(t('statblockEditor.token.unlinked', { name: token.name }));
-  });
-
-  const showArtOf = (token: CardToken): void => run('Setting the art', async () => {
-    if (token.imagePath) await setArt(pane, field, token.imagePath);
-  });
-
-  const toggleRing = (): void => {
-    if (framed) run('Setting the ring', () => setRing(pane, framed, framed.showRing === false));
-  };
-
-  const create = (): void => {
-    if (collectionId) run('Creating a token', () => makeToken(pane, collectionId));
-  };
+  const chooseImage = (file: TFile): void => run('Setting the art', () => sink.chooseImage(file.path), () => onClose(true));
 
   const onSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
     // Escape empties a search first; once empty, it closes the panel.
@@ -115,36 +84,7 @@ export function TokenLinkPanel({ pane, field, collectionId, onClose, searchRef }
         <CloseButton onClick={() => onClose(true)} />
       </div>
       <div className="atlas-sb-token-panel__body">
-        {tokens.linked.length > 0 && (
-          <ul className="atlas-sb-token-panel__linked" aria-label={t('statblockEditor.token.linkedList')}>
-            {tokens.linked.map((token) => (
-              <li key={token.id} className="atlas-sb-token-panel__row">
-                <TokenPortrait
-                  className="atlas-sb-token-panel__portrait"
-                  src={token.thumbnailUrl || token.imageUrl}
-                  alt=""
-                  showRing={token.showRing !== false}
-                  pending={token.thumbnailPending}
-                />
-                <span className="atlas-sb-token-panel__name">{token.name}</span>
-                {isTheArt(app, token, art)
-                  ? <span className="atlas-sb-token-panel__badge">{t('statblockEditor.token.statblockImage')}</span>
-                  : <Button type="button" variant="ghost" size="sm" aria-disabled={busy !== null || undefined} onClick={() => showArtOf(token)}>{t('statblockEditor.token.useArt')}</Button>}
-                <LabelTooltip label={t('statblockEditor.token.unlinkNamed', { name: token.name })}>
-                  <Button type="button" variant="ghost" size="icon" className="atlas-sb-token-panel__unlink" aria-disabled={busy !== null || undefined} onClick={() => unlink(token)}>
-                    <Unlink aria-hidden="true" />
-                  </Button>
-                </LabelTooltip>
-              </li>
-            ))}
-          </ul>
-        )}
-        {canMake && (
-          <Button type="button" variant="ghost" size="sm" className="atlas-sb-token-panel__make" aria-disabled={busy !== null || undefined} onClick={create}>
-            <Sparkles aria-hidden="true" />
-            {t('statblockEditor.token.createFromArt')}
-          </Button>
-        )}
+        {note && <NoteTokenRows sink={note} tokens={tokens} busy={busy !== null} run={run} />}
         <div className="atlas-sb-token-panel__controls">
           <input
             ref={searchRef}
@@ -156,14 +96,7 @@ export function TokenLinkPanel({ pane, field, collectionId, onClose, searchRef }
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onSearchKeyDown}
           />
-          {/* Kept when the art is no token's, so the row keeps its shape. */}
-          <DropdownToggleRow
-            label={t('statblockEditor.token.ring')}
-            value={framed !== null && framed.showRing !== false}
-            onChange={toggleRing}
-            disabled={framed === null || busy !== null}
-            disabledReason={framed ? undefined : shown.src ? 'This art belongs to no token' : 'Add token art first'}
-          />
+          {note && <TokenRingChoice app={app} sink={note} busy={busy !== null} />}
         </div>
         <SegmentedControl className="atlas-sb-token-panel__sources" value={source} options={SOURCES} onChange={setSource} ariaLabel={t('statblockEditor.token.chooseFrom')} />
         <TokenArtChoices
@@ -173,7 +106,7 @@ export function TokenLinkPanel({ pane, field, collectionId, onClose, searchRef }
           linkedIds={linkedIds}
           query={query}
           busy={busy !== null}
-          chosenImage={artImage?.path ?? null}
+          chosenImage={sink.chosenImage}
           searchRef={searchRef}
           onChooseToken={choose}
           onChooseImage={chooseImage}

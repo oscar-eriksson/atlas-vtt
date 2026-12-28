@@ -5,6 +5,8 @@ import type { SceneLightingView } from '../lighting/sceneLightingView';
 import type { LiquidLayer } from '../liquids/LiquidLayer';
 import type { MeasureRenderer } from '../measure/MeasureRenderer';
 import type { MosaicCanvas } from '../mosaicCanvas/MosaicCanvas';
+import type { TesseraView } from '../mosaicCanvas/levelOfDetail';
+import type { Box } from '../../vision/polygonBounds';
 import type { PinRenderer } from '../PinRenderer';
 import type { HideableLayer } from '../playerSafeFrame';
 import type { ViewRoofs } from '../roofs/ViewRoofs';
@@ -14,6 +16,7 @@ import type { WeatherLayer } from '../weather/WeatherLayer';
 import type { Picture, PicturePart } from './picture';
 
 const noop = (): void => undefined;
+const boxOf = ({ rect }: TesseraView): Box => ({ minX: rect.x, minY: rect.y, maxX: rect.x + rect.width, maxY: rect.y + rect.height });
 
 /**
  * The map image: the tesserae of the picture's own view, and in a picture of the scene an animated
@@ -49,21 +52,28 @@ export function pinsPicture(pins: Pick<PinRenderer, 'playerLayers' | 'pictureLay
   return { layersFor: (picture) => (picture.kind === 'players' ? pins.playerLayers() : pins.pictureLayers()) };
 }
 
-/** The tokens: those the players perceive in their frame, as the GM view shows them in a picture of the scene. */
-export function tokensPicture(tokens: Pick<TokenRenderer, 'getPlayerViewLayers' | 'getGmViewLayers'>): PicturePart {
-  return { layersFor: (picture) => (picture.kind === 'players' ? tokens.getPlayerViewLayers(picture.settings, picture.sight) : tokens.getGmViewLayers()) };
+/**
+ * The tokens: those the players perceive in their frame, their screen-sized UI sized for the
+ * frame's camera, as the GM view shows them in a picture of the scene.
+ */
+export function tokensPicture(tokens: Pick<TokenRenderer, 'getPlayerViewLayers' | 'getGmViewLayers' | 'playerUIFor'>): PicturePart {
+  return {
+    showFor: (picture) => (picture.kind === 'players' ? tokens.playerUIFor(picture.frame.scale) : noop),
+    layersFor: (picture) => (picture.kind === 'players' ? tokens.getPlayerViewLayers(picture.settings, picture.sight, boxOf(picture.view)) : tokens.getGmViewLayers()),
+  };
 }
 
 /**
  * The measurements: in the players' frame those from tokens they see by the frame's sight (none
- * without tokens), as the GM view shows them in a picture of the scene, whose effects hold their still picture.
+ * without tokens), their lines and labels sized for the frame's camera, as the GM view shows them in a
+ * picture of the scene, whose effects hold their still picture.
  */
 export function measuresPicture(
-  measures: Pick<MeasureRenderer, 'getPlayerViewLayers' | 'getGmViewLayers'> & { readonly effects: { stillFor(): () => void } },
+  measures: Pick<MeasureRenderer, 'getPlayerViewLayers' | 'getGmViewLayers' | 'standFor'> & { readonly effects: { stillFor(): () => void } },
   tokens: () => Pick<TokenRenderer, 'playersSeeInFrame'> | undefined,
 ): PicturePart {
   return {
-    showFor: (picture) => (picture.kind === 'scene' ? measures.effects.stillFor() : noop),
+    showFor: (picture) => (picture.kind === 'scene' ? measures.effects.stillFor() : measures.standFor(picture.frame.scale)),
     layersFor: (picture) => (picture.kind === 'players'
       ? measures.getPlayerViewLayers(tokens()?.playersSeeInFrame(picture.sight) ?? NOTHING_SEEN)
       : measures.getGmViewLayers()),

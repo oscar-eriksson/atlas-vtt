@@ -4,7 +4,9 @@ import type { ViewAtlasState } from '../storeFactory';
 import type { TokenEntity, TokenStateSnapshot } from '../types';
 import type { GridSystem } from '../grid/GridSystem';
 import { tokenToFile } from '../resources/resourceFileFormat';
-import { AssetService } from '../services/AssetService';
+import { libraryTokenOf } from '../characters/playerCharacters';
+import { AssetService, type TokenAsset } from '../services/AssetService';
+import { carriedLook, lookLibraryOf } from '../tokenLooks/resolveLook';
 import { captureFormation, formationGridFromOptions } from './encounterFormation';
 import { saveEncounter, type EncounterTokenDraft } from './encounterSaveService';
 import { t } from '../i18n';
@@ -17,10 +19,13 @@ function orderByCentroidDistance(tokens: TokenEntity[]): TokenEntity[] {
   return [...tokens].sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy));
 }
 
-/** The token's state as the encounter's file holds it; where it is put down is the encounter's to say. */
-function snapshotTokenState(token: TokenEntity): TokenStateSnapshot {
+/**
+ * The token's state as the encounter's file holds it; where it is put down is the encounter's to say. The
+ * encounter travels without the library token (`carriedLook`), so it takes that one's look along.
+ */
+function snapshotTokenState(token: TokenEntity, library: TokenAsset | null): TokenStateSnapshot {
   const { id: _id, x: _x, y: _y, instanceNumber: _instanceNumber, offMap: _offMap, ...state } = token;
-  return tokenToFile(state) as TokenStateSnapshot;
+  return tokenToFile({ ...state, ...carriedLook(token, library) }) as TokenStateSnapshot;
 }
 
 /**
@@ -43,27 +48,34 @@ export async function saveMapTokensAsEncounter(
     return;
   }
 
+  const assetService = AssetService.getInstance(app);
+  const library = await assetService.getTokenAssets();
   const ordered = orderByCentroidDistance(tokens);
   const grid = formationGridFromOptions(gridSystem?.getOptions());
   const { formation, slots } = captureFormation(ordered.map((t) => ({ x: t.x, y: t.y, size: t.size })), grid);
 
+  const mapPath = store.getState().mapPath;
+  const collectionId = (mapPath && assetService.getCollectionForMap(mapPath)) || assetService.getDefaultCollectionId();
+  // A copied collection's scenes still name the original's tokens, so the encounter's own collection is asked first.
+  const own = library.filter((asset) => asset.collection === collectionId);
+
+  // The library token a placement came from, as an encounter made in the asset manager names it: a
+  // token delete finds the encounter by it. A placement no library token stands behind keeps its own id.
   const drafts = ordered.map((token, index): EncounterTokenDraft => {
     const character = token.kind === 'character' ? token : null;
     const draft: EncounterTokenDraft = {
-      id: token.id,
+      id: (libraryTokenOf(token, own) ?? libraryTokenOf(token, library))?.id ?? token.id,
       name: character?.name ?? t('initiative.token'),
       imagePath: token.imagePath,
       cell: slots[index]!.cell,
       offset: slots[index]!.offset,
-      state: snapshotTokenState(token),
+      // The look it shows on the map, whichever library token the encounter names
+      state: snapshotTokenState(token, lookLibraryOf(token, (id) => library.find((asset) => asset.id === id), (art) => library.find((asset) => asset.imagePath === art))),
     };
     if (token.size !== undefined) draft.size = token.size;
     if (character?.statblockPath) draft.statblockPath = character.statblockPath;
     return draft;
   });
 
-  const assetService = AssetService.getInstance(app);
-  const mapPath = store.getState().mapPath;
-  const collectionId = (mapPath && assetService.getCollectionForMap(mapPath)) || assetService.getDefaultCollectionId();
   await saveEncounter(app, assetService, collectionId, drafts, formation);
 }

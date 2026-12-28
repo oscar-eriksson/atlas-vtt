@@ -58,11 +58,13 @@ $initiative-art-dim: brightness(0.86) saturate(0.9);
   }
 }
 
-/// Art that brings its own frame (a token without a ring on the map), cropped closer so the frame falls outside the card.
-@mixin initiative-art-framed {
+/// Art the map draws without a ring (a frame painted into it, a cut-out figure): shown whole, nothing of it cut off,
+/// where a closer crop cut figures and left pieces of painted frames in the corners. In the mixin so every list that
+/// includes it (the players' page too) follows.
+@mixin initiative-art-whole {
   img {
-    transform: scale(1.4);
-    transform-origin: 50% 45%;
+    object-fit: contain;
+    object-view-box: none;
   }
 }
 

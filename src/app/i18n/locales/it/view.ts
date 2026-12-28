@@ -5,7 +5,7 @@ export const view = {
   "view.copyPath": "Copia percorso del file",
   "view.more": "Altre opzioni",
   "view.pathCopied": "Percorso del file copiato negli appunti",
-  "view.rename": "Rinomina…",
+  "view.rename": "Rinomina",
   "view.reveal": "Mostra in Esplora file",
   "view.splitDown": "Dividi in basso",
   "view.splitRight": "Dividi a destra",
@@ -23,4 +23,5 @@ export const view = {
   "view.zoomOut": "Riduci",
   "view.mainWindowOnly": "Atlas funziona nella finestra principale di Obsidian. Per usare due schermi, sposta invece le tue note in una nuova finestra.",
   "view.noGraphics": "Atlas richiede l’accelerazione grafica per disegnare le mappe. Attiva l’accelerazione hardware nelle impostazioni generali di Obsidian o controlla i driver grafici.",
+  "view.noGraphicsHelp": "Risoluzione dei problemi grafici",
 } satisfies Translation;

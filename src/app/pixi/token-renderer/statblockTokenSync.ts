@@ -9,13 +9,13 @@ import { difficultyLabel, statblockDisplayName } from '../../creatures/statblock
 import { everyLevelObjects } from '../../levels/levelObjects';
 import type { ResourceDefinition } from '../../resources/resourceTypes';
 import type { LinkChangeEvent } from '../../services/TokenStatblockLinkService';
-import { syncedResources, type StatblockFields } from '../../resources/statblockResourceSync';
+import { syncedReadings, syncedResources, type StatblockFields } from '../../resources/statblockResourceSync';
 import { NO_MEANINGS } from '../../statblocks/resolve/fieldMeanings';
 import type { ViewAtlasStore } from '../../storeFactory';
 import type { TokenUpdates } from '../../types/viewState';
 import { runUntracked } from '../../stores/history';
 import type { TokenEntity } from '../../types';
-import { STATBLOCK_UNLINK_UPDATES } from './statblockFrontmatter';
+import { statblockUnlinkUpdates } from './statblockFrontmatter';
 import { sceneTokens } from '../../tokens/offMap';
 
 export type TokenChanges = Array<{ id: string; changes: TokenUpdates }>;
@@ -42,6 +42,8 @@ export function statblockTokenChanges(
     if (name !== null && name !== token.name) changes.name = name;
     const resources = syncedResources(token, statblock.fields, definitions, meanings, statblock.emptyFields);
     if (JSON.stringify(resources) !== JSON.stringify(token.resources ?? {})) changes.resources = resources;
+    const otherReadings = syncedReadings(token, statblock.fields, meanings, statblock.emptyFields);
+    if (JSON.stringify(otherReadings) !== JSON.stringify(token.otherReadings)) changes.otherReadings = otherReadings;
     if (difficulty !== undefined && difficulty !== token.difficulty) changes.difficulty = difficulty;
     if (image && token.imagePath !== image) changes.imagePath = image;
     if (Object.keys(changes).length > 0) entries.push({ id, changes });
@@ -71,10 +73,11 @@ export type LinkUpdates = (token: TokenEntity, statblockPath: string) => TokenUp
  */
 export function applyLinkChange(store: ViewAtlasStore, event: LinkChangeEvent, linkUpdates: LinkUpdates): void {
   const entries: TokenChanges = [];
+  const { mapPath } = store.getState();
   for (const [id, token] of Object.entries(sceneTokens(everyLevelObjects(store.getState())))) {
     if (token.imagePath !== event.tokenImagePath) continue;
     const changes = event.type === 'unlinked'
-      ? STATBLOCK_UNLINK_UPDATES
+      ? statblockUnlinkUpdates(token, event.names, mapPath)
       : event.statblockPath ? linkUpdates(token, event.statblockPath) : null;
     if (changes) entries.push({ id, changes });
   }

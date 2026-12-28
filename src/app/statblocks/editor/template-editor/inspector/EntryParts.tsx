@@ -1,21 +1,21 @@
 import React, { useState } from 'react';
-import { withAbilityParts } from '../../../model/abilityParts';
+import { withAbilityCounters, withAbilityParts } from '../../../model/abilityParts';
 import { labelToKey } from '../../../model/fieldKeys';
 import type { EntryExtraShape, TemplateField } from '../../../model/templateTypes';
 import type { EditorSession } from '../sessionTypes';
 import { EntryPartRow } from './EntryPartRow';
-import { Setting } from './InspectorControls';
+import { Setting, SwitchSetting } from './InspectorControls';
 import { t } from '../../../../i18n';
 
 export interface EntryPartsProps {
   /** The properties the component's lists show, one per tab; the first's parts are shown, and every edit is made to all. */
   fields: readonly TemplateField[];
   session: EditorSession;
-  readOnly: boolean;
 }
 
+const USES_PART = 'Uses';
 /** Parts many statblocks give their abilities, offered with one click; any other is typed. */
-const PART_SUGGESTIONS: readonly string[] = ['Type', 'Range', 'Damage', 'Cost', 'Uses', 'Trigger', 'Requirement'];
+const PART_SUGGESTIONS: readonly string[] = ['Type', 'Range', 'Damage', 'Cost', USES_PART, 'Trigger', 'Requirement'];
 /** A suggested Type is the kind of ability, which the template names once and every ability picks. */
 const CHOICE_SUGGESTIONS: ReadonlySet<string> = new Set(['Type']);
 
@@ -24,7 +24,7 @@ const CHOICE_SUGGESTIONS: ReadonlySet<string> = new Set(['Type']);
  * "Cost". A new part takes its key from its first name; renaming it later
  * keeps the key, so the statblocks keep their values.
  */
-export function EntryParts({ fields, session, readOnly }: EntryPartsProps): React.JSX.Element {
+export function EntryParts({ fields, session }: EntryPartsProps): React.JSX.Element {
   const [name, setName] = useState('');
   const keys = fields.map((field) => field.key);
   const extras = fields[0]?.entry?.extras ?? [];
@@ -42,7 +42,9 @@ export function EntryParts({ fields, session, readOnly }: EntryPartsProps): Reac
     addPart(label);
   };
   const named = new Set(extras.map((extra) => extra.label.trim().toLowerCase()));
-  const suggestions = PART_SUGGESTIONS.filter((label) => !named.has(label.toLowerCase()));
+  const counted = fields[0]?.entry?.counters === true;
+  // Uses an ability keeps count of are no part to write in words as well
+  const suggestions = PART_SUGGESTIONS.filter((label) => !named.has(label.toLowerCase()) && !(counted && label === USES_PART));
   return (
     <Setting label={t('templateEditor.eachItemHas')} wide>
       {(labelId) => (
@@ -53,7 +55,6 @@ export function EntryParts({ fields, session, readOnly }: EntryPartsProps): Reac
               extra={extra}
               index={index}
               session={session}
-              disabled={readOnly}
               onEdit={(change) => edit((current) => current.map((item, at) => (at === index ? change(item) : item)))}
               onRemove={() => edit((current) => current.filter((_, at) => at !== index))}
             />
@@ -63,7 +64,6 @@ export function EntryParts({ fields, session, readOnly }: EntryPartsProps): Reac
             className="atlas-te-input"
             aria-labelledby={labelId}
             placeholder={t('templateEditor.addPart')}
-            disabled={readOnly}
             value={name}
             spellCheck={false}
             onChange={(event) => setName(event.target.value)}
@@ -77,10 +77,11 @@ export function EntryParts({ fields, session, readOnly }: EntryPartsProps): Reac
           {suggestions.length > 0 && (
             <div className="atlas-te-setting__suggestions" role="group" aria-label={t('templateEditor.commonParts')}>
               {suggestions.map((label) => (
-                <button key={label} type="button" className="atlas-te-suggestion" disabled={readOnly} onClick={() => addPart(label, CHOICE_SUGGESTIONS.has(label) ? 'choice' : 'text')}>+ {label}</button>
+                <button key={label} type="button" className="atlas-te-suggestion" onClick={() => addPart(label, CHOICE_SUGGESTIONS.has(label) ? 'choice' : 'text')}>+ {label}</button>
               ))}
             </div>
           )}
+          <SwitchSetting label={t('templateEditor.abilityUses')} value={counted} onChange={(on) => session.apply((template) => withAbilityCounters(template, keys, on))} />
         </div>
       )}
     </Setting>

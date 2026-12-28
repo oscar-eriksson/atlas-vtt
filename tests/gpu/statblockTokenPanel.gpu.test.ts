@@ -4,6 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import type { App, TFile } from 'obsidian';
 import { TemplateLibrary } from '../../src/app/statblocks/library/TemplateLibrary';
+import { createAtlasApi } from '../../src/app/api/atlasApi';
+import { releaseStatblockSheets } from '../../src/app/api/statblockSheet';
+import { serializeTemplate } from '../../src/app/statblocks/format/templateFormat';
+import { TEMPLATE_FORMAT } from '../../src/app/statblocks/model/templateTypes';
 import { NOTE_PATH, renderPane, type PaneHarness } from '../unit/statblocks/editor/paneKit';
 import { frames, useEditorStyles } from './sidePanesHarness';
 
@@ -74,6 +78,9 @@ function picture(path: string, disc: boolean): string {
 }
 vi.mock('../../src/app/packages/components/asset-manager/vault-images/vaultImageThumbnails', () => ({
   VaultImageThumbnails: class {
+    peek = (): undefined => undefined;
+    hold = () => (): void => undefined;
+    reprioritize = (): void => undefined;
     load(file: TFile): Promise<string> { return Promise.resolve(picture(file.path, false)); }
     dispose(): void {}
   },
@@ -86,6 +93,7 @@ const ROUNDING = 0.6;
 
 const apps: App[] = [];
 afterEach(() => {
+  document.querySelectorAll('.atlas-test-sheet').forEach((host) => host.remove());
   cleanup();
   document.querySelectorAll('.atlas-sb-token-popover').forEach((popover) => popover.remove());
   for (const app of apps.splice(0)) TemplateLibrary.release(app);
@@ -118,7 +126,7 @@ const px = (value: string): number => Number.parseFloat(value) || 0;
 describe('the token art panel', () => {
   useEditorStyles();
 
-  it('holds the search and the Ring switch in one row, has no rules, and keeps its size across its tabs', async () => {
+  it('holds the search and the ring button in one row, has no rules, and keeps its size across its tabs', async () => {
     await pane();
     const panel = await openPanel();
     const style = getComputedStyle(panel);
@@ -133,22 +141,20 @@ describe('the token art panel', () => {
     }
     expect(panel.querySelector('.atlas-sb-token-panel__footer')).toBeNull();
 
-    // One row: the search fills it from the panel's text edge; the switch ends on the far edge.
+    // One row: the search fills it from the panel's text edge; the ring button ends on the far edge.
     const search = rect(panel.querySelector('.atlas-sb-token-panel__search')!);
-    const toggle = rect(panel.querySelector('.atlas-sb-token-panel__controls .atlas-toggle')!);
-    const label = rect(panel.querySelector('.atlas-sb-token-panel__controls .atlas-dropdown-toggle-row__label')!);
-    expect(Math.abs((search.top + search.bottom) / 2 - (toggle.top + toggle.bottom) / 2)).toBeLessThanOrEqual(ROUNDING);
-    expect(Math.abs((label.top + label.bottom) / 2 - (toggle.top + toggle.bottom) / 2)).toBeLessThanOrEqual(1);
+    const ring = rect(panel.querySelector('.atlas-sb-token-panel__controls .atlas-ring-button')!);
+    expect(Math.abs((search.top + search.bottom) / 2 - (ring.top + ring.bottom) / 2)).toBeLessThanOrEqual(ROUNDING);
     expect(Math.abs(search.left - inner.left - inset)).toBeLessThanOrEqual(ROUNDING);
-    expect(Math.abs(inner.right - toggle.right - inset)).toBeLessThanOrEqual(ROUNDING);
-    expect(label.left).toBeGreaterThan(search.right);
+    expect(Math.abs(inner.right - ring.right - inset)).toBeLessThanOrEqual(ROUNDING);
+    expect(ring.left).toBeGreaterThan(search.right);
     expect(search.width).toBeGreaterThan(rect(panel).width / 2);
 
     // The tabs come next, across the panel, and the choices under them.
     const tabs = rect(panel.querySelector('.atlas-sb-token-panel__sources')!);
     const row = rect(panel.querySelector('.atlas-sb-token-panel__controls')!);
     expect(Math.abs(row.height - search.height)).toBeLessThanOrEqual(ROUNDING);
-    expect(Math.abs(toggle.height - search.height)).toBeLessThanOrEqual(ROUNDING);
+    expect(Math.abs(ring.height - search.height)).toBeLessThanOrEqual(ROUNDING);
     expect(Math.abs(tabs.top - row.bottom - inset)).toBeLessThanOrEqual(ROUNDING);
     expect(Math.abs(tabs.left - inner.left - inset)).toBeLessThanOrEqual(ROUNDING);
     expect(Math.abs(inner.right - tabs.right - inset)).toBeLessThanOrEqual(ROUNDING);
@@ -162,11 +168,46 @@ describe('the token art panel', () => {
       [...panel.querySelectorAll<HTMLElement>('[role="radio"]')].find((tab) => tab.textContent === 'Vault images')!.click();
       await frames(12);
     });
-    expect(panel.querySelector<HTMLInputElement>('.atlas-sb-token-panel__search')!.placeholder).toBe('Search images or folders…');
+    expect(panel.querySelector<HTMLInputElement>('.atlas-sb-token-panel__search')!.placeholder).toBe('Search images or folders');
     expect(panel.querySelectorAll('.atlas-vault-images__card').length).toBeGreaterThan(0);
     expect(Math.abs(rect(panel).height - height)).toBeLessThanOrEqual(ROUNDING);
     await act(async () => { await frames(12); });
     await page.screenshot({ element: panel, path: '__screenshots__/token-art-panel/vault.png' });
+  });
+
+  it('keeps its search at the height it has beside a note in a plugin\'s sheet without the ring button, its tokens giving up rows when short of room', async () => {
+    const harness = await pane();
+    const native = await openPanel();
+    const noteSearch = rect(native.querySelector('.atlas-sb-token-panel__search')!).height;
+    const fullChoices = rect(native.querySelector('.atlas-sb-token-panel__choices')!).height;
+
+    const host = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'atlas-test-sheet' }));
+    host.style.width = '520px';
+    const template = JSON.parse(serializeTemplate({
+      format: TEMPLATE_FORMAT, version: 1, id: 'sheetart-q8m2qa',
+      fields: [{ key: 'name', label: 'Name', type: 'text' }, { key: 'image', label: 'Image', type: 'text' }],
+      layout: { maxColumns: 1, blocks: [{ id: 'image001', type: 'image', field: 'image', shape: 'token' }, { id: 'title001', type: 'title', field: 'name', level: 1 }] },
+    })) as unknown;
+    const api = createAtlasApi(harness.app, () => harness.app, '1.0.0');
+    await act(async () => {
+      api.statblocks.sheet(host, { template, values: { name: 'Gold Dragon Wyrmling' }, onChange: () => undefined, art: { src: null, onChoose: () => undefined } });
+      await frames(4);
+    });
+    await act(async () => {
+      host.querySelector<HTMLElement>('.atlas-sb-token-socket')!.click();
+      await frames(12);
+    });
+    const panel = [...document.querySelectorAll<HTMLElement>('.atlas-sb-token-panel')].find((each) => each !== native)!;
+    expect(panel.querySelector('.atlas-sb-token-panel__controls .atlas-ring-button')).toBeNull();
+    panel.style.setProperty('--atlas-keep-in-view-max-height', '360px');
+    await act(async () => { await frames(4); });
+
+    expect(Math.abs(rect(panel.querySelector('.atlas-sb-token-panel__search')!).height - noteSearch)).toBeLessThanOrEqual(ROUNDING);
+    expect(rect(panel.querySelector('.atlas-sb-token-panel__choices')!).height).toBeLessThan(fullChoices);
+    await act(async () => {
+      releaseStatblockSheets();
+      await frames(2);
+    });
   });
 
   it('shows the linked token\'s art in the socket where the note\'s picture is gone', async () => {

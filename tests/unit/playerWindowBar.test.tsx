@@ -9,7 +9,6 @@ import { createInMemoryApp } from '../mocks/inMemoryVault';
 import { SettingsService } from '../../src/app/services/SettingsService';
 import { playerWindowStore, resetPlayerWindowStore } from '../../src/app/stores/playerWindowStore';
 import { tableControlsStore } from '../../src/app/stores/tableControlsStore';
-import { switchOn } from '../mocks/experimentalFeatures';
 
 const context = vi.hoisted(() => ({
   settings: null as unknown,
@@ -38,7 +37,7 @@ const { ImageTakeover } = await import('../../src/app/online/gm/image/imageTakeo
 const ART = 'Art/handout.png';
 
 const ROPE: LootDraw = { id: 'rope', notePath: 'Loot.md', source: [], name: 'Rope', price: '1 sp', description: '', properties: [] };
-const takeBack = (): HTMLElement | null => screen.queryByRole('button', { name: 'Take back the handout' });
+const takeBack = (): HTMLElement | null => screen.queryByRole('button', { name: 'Dismiss handout' });
 
 describe('the player window bar', () => {
   beforeEach(() => {
@@ -83,13 +82,29 @@ describe('the player window bar', () => {
     expect(context.service.unfreezeCamera).toHaveBeenCalledOnce();
   });
 
-  it('keeps the pause button but disables it while TrueScale is on', () => {
+  it('offers the pause under TrueScale only where it stops something', () => {
     context.service.isTrueScale.mockReturnValue(true);
-    render(<PlayerWindowBar view={null} />);
-    const freeze = screen.getByRole('button', { name: 'With TrueScale on, pin the players on the frame on your map' });
-    expect(freeze.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(freeze);
+    const { unmount } = render(<PlayerWindowBar view={null} />);
+    const pause = screen.getByRole('button', { name: 'With TrueScale on, pin the players on the frame on your map' });
+    expect(pause.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(pause);
     expect(context.service.freezeCamera).not.toHaveBeenCalled();
+    expect(tableControlsStore.getState().paused).toBe(false);
+    unmount();
+    (context.settings as SettingsService).set('localPlayerView', { playersMoveTokens: true });
+    render(<PlayerWindowBar view={null} />);
+    fireEvent.click(screen.getByRole('button', { name: /Pause the player view/ }));
+    expect(tableControlsStore.getState().paused).toBe(true);
+  });
+
+  it('lets players move tokens on the window, and then only on their turn, without online play', () => {
+    render(<PlayerWindowBar view={null} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Table settings' }));
+    const moves = screen.getByRole('switch', { name: 'Players may move tokens' });
+    expect(moves.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(moves);
+    expect((context.settings as SettingsService).get('localPlayerView').playersMoveTokens).toBe(true);
+    expect(screen.getAllByRole('switch', { name: 'Players move only on their turn' })).toHaveLength(1);
   });
 
   it('shows the table\'s controls while an online table runs, without the player window', () => {
@@ -103,7 +118,7 @@ describe('the player window bar', () => {
     fireEvent.click(screen.getByRole('button', { name: /Pause the player view/ }));
     expect(tableControlsStore.getState().paused).toBe(true);
     expect(context.service.freezeCamera).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /Play: the player view/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Play: the player view follows you again/ }));
     expect(tableControlsStore.getState().paused).toBe(false);
   });
 
@@ -121,7 +136,6 @@ describe('the player window bar', () => {
 
   it('says how online players play in what players see, with online play\'s own switches, and drops the window\'s rows while it is closed', () => {
     playerWindowStore.setState({ isOpen: false });
-    switchOn(context.settings as SettingsService, 'onlinePlay');
     act(() => tableControlsStore.setState({ online: true }));
     render(<PlayerWindowBar view={null} />);
     fireEvent.click(screen.getByRole('button', { name: 'Table settings' }));
@@ -134,17 +148,10 @@ describe('the player window bar', () => {
     expect(screen.queryByRole('button', { name: 'Table settings' })).toBeNull();
   });
 
-  it('lets the GM set the play mode before a table runs, while online play is switched on', () => {
-    switchOn(context.settings as SettingsService, 'onlinePlay');
+  it('lets the GM set the play mode before a table runs', () => {
     render(<PlayerWindowBar view={null} />);
     fireEvent.click(screen.getByRole('button', { name: 'Table settings' }));
     expect(screen.getByRole('radiogroup', { name: 'Play mode' })).toBeTruthy();
-  });
-
-  it('keeps the play mode out of what players see while online play is switched off', () => {
-    render(<PlayerWindowBar view={null} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Table settings' }));
-    expect(screen.queryByRole('radiogroup', { name: 'Play mode' })).toBeNull();
   });
 
   /** Atlas's image display, over a vault that holds the handout. */

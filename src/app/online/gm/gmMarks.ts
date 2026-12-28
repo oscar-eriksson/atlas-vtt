@@ -1,7 +1,7 @@
 import { CursorOverlay, CursorTap, MarkOverlay, PointerTap, type MeasureRules, type OverlayHost, type RemoteDrag } from '../marks/index.ts';
 import { LIVE_INTERVAL_MS, type SharedCursor, type SharedStroke } from '../protocol/index.ts';
 import type { Viewport } from 'pixi-viewport';
-import { placeUnderTokens } from '../../pixi/measure/MeasureLayer';
+import { placeUnderTokens } from '../../pixi/utils/placeUnderTokens';
 import type { HeldPlayout } from '../../pixi/token-renderer/TokenPlaces';
 import type { App } from 'obsidian';
 import { FogCoverageCache } from '../../fog/FogCoverageCache';
@@ -24,9 +24,9 @@ function canvasParts(canvas: MapCanvas): { readonly viewport: Viewport; readonly
 
 /**
  * The GM's marks on a shared Atlas tab, read from its renderer: the measure renderer's records, a
- * `PointerTap` on its viewport for Atlas's laser (whose state is private), and what the players see of
- * the tokens (`playerRollTokens`, the token list's own source). Built anew when the tab builds its
- * renderer anew. Also draws the players' marks and the rulers of their drags over the tab (`MarkOverlay`; the bodies of the
+ * `PointerTap` on its viewport for Atlas's laser (whose state is private), and where the tokens stand.
+ * Which tokens players see is never read here: this canvas counts what hidden tokens carry too. Built
+ * anew when the tab builds its renderer anew. Also draws the players' marks and the rulers of their drags over the tab (`MarkOverlay`; the bodies of the
  * areas they measure in the tab's own map, under its tokens and lighting) and their cursors
  * (`CursorOverlay`), and follows the GM's own cursor (`CursorTap`). A token a player drags is drawn as far
  * behind as that player's cursor, so the two move as one (`HeldPlayout`).
@@ -85,12 +85,6 @@ export class GmMarks {
       },
       laserLook: () => atlasLaserLook(this.app),
       footprints: () => this.footprints(parts.tokens, state()),
-      seen: () => {
-        const mapPath = state().mapPath;
-        const shown = mapPath === null ? null : this.renderer()?.playerRollTokens(mapPath);
-        return (id) => shown?.has(id) === true;
-      },
-      onPlayersViewChange: (listener) => renderer.getCanvasAudience().onChange(listener),
     };
     parts.tokens?.setHeldPlayout(this.playout);
     // The bodies of the areas players measure lie in the map itself, where Atlas's own lie: under its tokens and its lighting.

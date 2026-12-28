@@ -1,5 +1,6 @@
 import { TokenCreatorModal } from '../packages/components/asset-manager/token-creator/TokenCreatorModal';
-import { Plugin, TFile } from 'obsidian';
+import { registerGiveAbilityCommand } from '../characters/abilities/GiveAbilityModal';
+import { Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
 import { AtlasView } from '../atlas-view';
 import { DASHBOARD_VIEW_TYPE } from '../dashboard-view';
 import { showDungeonGenerator } from '../packages/components/dungeon-generator/openDungeonGenerator';
@@ -7,13 +8,9 @@ import { t } from '../i18n';
 import type { GlobalAssetManagerService } from '../services/GlobalAssetManagerService';
 import type { ImageDisplayService } from '../services/ImageDisplayService';
 import { openPlayerWindow, presentActiveTab } from '../services/PlayerWindowPresenter';
-import { PlayerWindowService } from '../services/PlayerWindowService';
-import { setTableCurtain } from '../services/tableControls';
-import { tableControlsStore } from '../stores/tableControlsStore';
-import { fullScreenAvailable, isPlayerWindowFullScreen, refreshPlayerWindowDisplay, setPlayerWindowFullScreen } from '../services/playerWindowDisplay';
-import { playerWindowStore } from '../stores/playerWindowStore';
 import { hasBestiaryFrontmatter } from '../services/statblockNoteSource';
 import { TokenStatblockLinkService } from '../services/TokenStatblockLinkService';
+import { registerPlayerWindowCommands } from './playerWindowCommands';
 import { cleanupMissingAssets } from './cleanupMissingAssets';
 import { registerStatblockEditorCommands } from '../statblocks/editor/create/statblockCommands';
 import { openTemplateGallery } from '../statblocks/editor/gallery/openTemplateGallery';
@@ -22,6 +19,7 @@ import { showNotice } from '../ui/notice';
 import { isDesktopApp } from '../platform/desktopOnly';
 import { toggleTableMode } from '../tableMode/viewTableMode';
 import { takesExtension } from '../utils/assetFormats';
+import { openSidekick, sidekickAvailable } from '../online/gmScreen/openSidekick';
 
 export interface CommandDependencies {
   imageDisplay: ImageDisplayService;
@@ -36,7 +34,7 @@ function isImageFile(file: TFile): boolean {
  * Opens Atlas' start page in a new tab of the main window and brings it to the front. A new tab opens beside the active
  * one, which may be in another window or a sidebar: the main window's last tab is made active first.
  */
-export async function openDashboard(plugin: Plugin): Promise<void> {
+export async function openDashboard(plugin: Plugin): Promise<WorkspaceLeaf | null> {
   try {
     const { workspace } = plugin.app;
     const mainTab = workspace.getMostRecentLeaf(workspace.rootSplit);
@@ -44,9 +42,11 @@ export async function openDashboard(plugin: Plugin): Promise<void> {
     const leaf = workspace.getLeaf(true);
     await leaf.setViewState({ type: DASHBOARD_VIEW_TYPE, state: {} });
     workspace.setActiveLeaf(leaf);
+    return leaf;
   } catch (error) {
     console.error('[Atlas] Error opening dashboard:', error);
     showNotice(t('notice.dashboardOpenFailed'));
+    return null;
   }
 }
 
@@ -86,30 +86,7 @@ function registerPlayerViewCommands(plugin: Plugin, imageDisplay: ImageDisplaySe
     callback: () => void openPlayerWindow(plugin.app),
   });
 
-  plugin.addCommand({
-    id: 'toggle-player-window-full-screen',
-    name: t('player.toggleFullScreen'),
-    checkCallback: (checking) => {
-      if (!fullScreenAvailable()) return false;
-      refreshPlayerWindowDisplay();
-      const fullScreen = isPlayerWindowFullScreen();
-      // Full screen on the GM's only display would cover Obsidian; leaving it is always offered
-      if (!fullScreen && !playerWindowStore.getState().secondDisplay) return false;
-      if (!checking) void setPlayerWindowFullScreen(!fullScreen);
-      return true;
-    },
-  });
-
-  plugin.addCommand({
-    id: 'toggle-player-window-curtain',
-    name: t('playerBar.toggleCurtain'),
-    checkCallback: (checking) => {
-      const { curtain, online } = tableControlsStore.getState();
-      if (!online && !PlayerWindowService.getInstance()?.isWindowOpen()) return false;
-      if (!checking) setTableCurtain(!curtain);
-      return true;
-    },
-  });
+  registerPlayerWindowCommands(plugin);
 
   plugin.addRibbonIcon('monitor', t('command.displayImageOnPlayerView'), () => {
     const file = workspace.getActiveFile();
@@ -229,6 +206,17 @@ function registerMapCommands(plugin: Plugin, deps: CommandDependencies): void {
   });
 
   plugin.addCommand({
+    id: 'open-sidekick',
+    name: t('gmScreen.open', { name: t('gmScreen.name') }),
+    checkCallback: (checking) => {
+      const view = app.workspace.getActiveViewOfType(AtlasView);
+      if (!view || !sidekickAvailable()) return false;
+      if (!checking) openSidekick(view.getStore());
+      return true;
+    },
+  });
+
+  plugin.addCommand({
     id: 'clean-up-missing-assets',
     name: t('command.cleanUpMissingAssets'),
     checkCallback: (checking) => {
@@ -276,4 +264,5 @@ export function registerCommands(plugin: Plugin, deps: CommandDependencies): voi
   if (isDesktopApp()) registerPlayerViewCommands(plugin, deps.imageDisplay);
   registerMapCommands(plugin, deps);
   registerStatblockCommands(plugin);
+  registerGiveAbilityCommand(plugin);
 }
